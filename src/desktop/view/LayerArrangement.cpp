@@ -181,4 +181,6 @@ void Desktop::View::arrangeLayersForMonitor(const MONITORID& monitor) {
     Monitor::Damage::monitor(PMONITOR);
 
     Layout::mgr()->invalidateMonitorGeometries(PMONITOR);
+
+    PMONITOR->emitReservedChangedIfNeeded();
 }
