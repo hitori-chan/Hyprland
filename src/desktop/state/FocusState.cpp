@@ -162,29 +162,37 @@ void CFocusState::rawWindowFocus(PHLWINDOW pWindow, eFocusReason reason, SP<CWLS
     if (m_focusWindow.lock() == pWindow && g_pSeatManager->m_state.keyboardFocus == surface && g_pSeatManager->m_state.keyboardFocus)
         return;
 
-    const auto PMONITOR = pWindow->m_monitor.lock();
+    auto         PMONITOR = pWindow->m_monitor.lock();
+    PHLWORKSPACE announce; // a switch this focus made, announced once the window has focus
 
     // focus can be dispatched before the focused monitor changes, follow the window's own monitor
     if ((pWindow->m_state & Desktop::View::WINDOW_STATE_PINNED) && PMONITOR && PMONITOR->m_activeWorkspace)
         pWindow->m_workspace = PMONITOR->m_activeWorkspace;
 
     if (!pWindow->m_workspace || !pWindow->m_workspace->visible()) {
-        const auto PWORKSPACE                          = pWindow->m_workspace;
-        const bool NEW_WORKSPACE_FOCUSED_WINDOW_CHANGE = PWORKSPACE->getLastFocusedWindow() != pWindow;
+        const auto PWORKSPACE = pWindow->m_workspace;
         // This is to fix incorrect feedback on the focus history.
         PWORKSPACE->rememberFocusedWindow(pWindow);
+        // switch without focus: the target is focused below with the caller's reason
+        constexpr auto SWITCH_FLAGS = sc<Monitor::eWorkspaceChangeProps>(Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE | Monitor::WORKSPACE_CHANGE_NO_FOCUS);
         if (PWORKSPACE->type() == Workspace::eWorkspaceType::SPECIAL)
-            m_focusMonitor->changeWorkspace(PWORKSPACE,
-                                            NEW_WORKSPACE_FOCUSED_WINDOW_CHANGE ? static_cast<Monitor::eWorkspaceChangeProps>(Monitor::WORKSPACE_CHANGE_WINDOW_FOCUS_CHANGE |
-                                                                                                                              Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE) :
-                                                                                  Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE); // if special ws, open on current monitor
+            m_focusMonitor->changeWorkspace(PWORKSPACE, SWITCH_FLAGS); // if special ws, open on current monitor
         else if (PMONITOR)
-            PMONITOR->changeWorkspace(PWORKSPACE,
-                                      NEW_WORKSPACE_FOCUSED_WINDOW_CHANGE ?
-                                          static_cast<Monitor::eWorkspaceChangeProps>(Monitor::WORKSPACE_CHANGE_WINDOW_FOCUS_CHANGE | Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE) :
-                                          Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE);
-        // changeworkspace already calls focusWindow
-        return;
+            PMONITOR->changeWorkspace(PWORKSPACE, SWITCH_FLAGS);
+        if (!pWindow->m_workspace || !pWindow->m_workspace->visible())
+            return; // the switch did not land: leave focus where it is
+        // the switch ran with noFocus (its own focus would carry its reason,
+        // not the caller's): focus the target below, then announce the
+        // switch noFocus silenced, in changeWorkspace's own order
+        if (PWORKSPACE->type() != Workspace::eWorkspaceType::SPECIAL)
+            announce = PWORKSPACE;
+        // a special workspace's own switch focuses its remembered window,
+        // which is this one, even with noFocus: done
+        if (m_focusWindow.lock() == pWindow && g_pSeatManager->m_state.keyboardFocus == (surface ? surface : pWindow->wlSurface()->resource()))
+            return;
+        // a special workspace opens on the focused monitor and takes the
+        // window along
+        PMONITOR = pWindow->m_monitor.lock();
     }
 
     if (PMONITOR && !(pWindow->m_state & Desktop::View::WINDOW_STATE_PINNED))
@@ -226,6 +234,12 @@ void CFocusState::rawWindowFocus(PHLWINDOW pWindow, eFocusReason reason, SP<CWLS
     IPC::Socket2::sock()->postEvent({.event = "activewindowv2", .data = std::format("{:x}", rc<uintptr_t>(pWindow.get()))});
 
     Event::bus()->m_events.window.active.emit(pWindow, reason);
+
+    if (announce) {
+        IPC::Socket2::sock()->postEvent({"workspace", announce->addressableName()});
+        IPC::Socket2::sock()->postEvent({"workspacev2", std::format("{},{}", announce->addressableName(), announce->displayName())});
+        Event::bus()->m_events.workspace.active.emit(announce);
+    }
 
     g_pInputManager->recheckIdleInhibitorStatus();
 
