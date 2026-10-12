@@ -1558,7 +1558,7 @@ ActionResult Actions::pass(std::optional<PHLWINDOW> w) {
         if (S.lastCode != 0)
             Seat::mgr()->setKeyboardFocus(window->wlSurface()->resource());
         else
-            Seat::mgr()->setPointerFocus(window->wlSurface()->resource(), {1, 1});
+            Seat::mgr()->setPointerFocus(window->wlSurface()->resource(), Vector2D{1, 1} + window->contentOffset());
     }
 
     Seat::mgr()->sendKeyboardMods(Input::mgr()->hyprlandModsToXkb(Seat::mgr()->m_keyboard.lock(), Input::mgr()->getModsFromAllKBs()), 0, 0, 0);
@@ -1620,7 +1620,7 @@ ActionResult Actions::pass(Input::ModifierMask modMask, uint32_t key, std::optio
         if (!isMouse)
             Seat::mgr()->setKeyboardFocus(window->wlSurface()->resource());
         else
-            Seat::mgr()->setPointerFocus(window->wlSurface()->resource(), {1, 1});
+            Seat::mgr()->setPointerFocus(window->wlSurface()->resource(), Vector2D{1, 1} + window->contentOffset());
 
         // if wl -> xwl, activate destination
         if (window->backend().isX11() && Desktop::focusState()->window() && !Desktop::focusState()->window()->backend().isX11())
