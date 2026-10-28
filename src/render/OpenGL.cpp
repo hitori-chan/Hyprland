@@ -2283,12 +2283,13 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
 }
 
 void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad,
-                                          float a, const Render::SWindowRenderPresentation& presentation) {
-    renderRoundedShadow(ctx, box, round, roundingPower, range, grad, Config::CGradientValueData{}, 0.f, a, presentation);
+                                          float a, const Render::SWindowRenderPresentation& presentation, std::optional<CBox> cutout) {
+    renderRoundedShadow(ctx, box, round, roundingPower, range, grad, Config::CGradientValueData{}, 0.f, a, presentation, cutout);
 }
 
 void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad1,
-                                          const Config::CGradientValueData& grad2, float lerp, float a, const Render::SWindowRenderPresentation& presentation) {
+                                          const Config::CGradientValueData& grad2, float lerp, float a, const Render::SWindowRenderPresentation& presentation,
+                                          std::optional<CBox> cutout) {
     auto& m_renderData = ctx.m_data;
     RASSERT(m_renderData.pMonitor, "Tried to render shadow without begin()!");
     RASSERT((box.width > 0 && box.height > 0), "Tried to render shadow with width/height < 0!");
@@ -2360,32 +2361,35 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
     } else
         drawRegion = ctx.m_data.damage;
 
-    if (ctx.m_data.currentWindow) {
-        const auto PWINDOW = ctx.m_data.currentWindow.lock();
-        if (PWINDOW) {
-            if (const auto WINDOWBOX = PWINDOW->surfaceLogicalBox(); WINDOWBOX.has_value()) {
-                CBox scaledWindowBox = WINDOWBOX.value();
-
-                scaledWindowBox.translate(presentation.workspaceOffset + presentation.floatingOffset);
-                scaledWindowBox.translate(-m_renderData.pMonitor->m_position);
-                scaledWindowBox.scale(m_renderData.pMonitor->m_scale).round();
-                m_renderData.renderModif.applyToBox(scaledWindowBox);
-
-                const auto cutoutTopLeft     = scaledWindowBox.pos() - newBox.pos();
-                const auto cutoutBottomRight = cutoutTopLeft + scaledWindowBox.size();
-
-                auto       cutoutRadius = Math::SCornerRadii{PWINDOW->presentation().rounding()} * m_renderData.pMonitor->m_scale * m_renderData.renderModif.combinedScale();
-                cutoutRadius            = Math::SCornerRadii{std::round(cutoutRadius.topLeft), std::round(cutoutRadius.topRight), std::round(cutoutRadius.bottomRight),
-                                                             std::round(cutoutRadius.bottomLeft)}
-                                              .clamped(scaledWindowBox.size());
-
-                shader->setUniformFloat2(SHADER_WINDOW_TOP_LEFT, sc<float>(cutoutTopLeft.x), sc<float>(cutoutTopLeft.y));
-                shader->setUniformFloat2(SHADER_WINDOW_BOTTOM_RIGHT, sc<float>(cutoutBottomRight.x), sc<float>(cutoutBottomRight.y));
-                shader->setUniformFloat4(SHADER_THICK, cutoutRadius.topLeft, cutoutRadius.topRight, cutoutRadius.bottomRight, cutoutRadius.bottomLeft);
-
-                drawRegion.subtract(scaledWindowBox.copy().expand(-std::ceil(cutoutRadius.max())));
-            }
+    Math::SCornerRadii cutoutRadius;
+    if (cutout)
+        cutoutRadius = round;
+    else if (const auto PWINDOW = ctx.m_data.currentWindow.lock(); PWINDOW) {
+        if (const auto WINDOWBOX = PWINDOW->surfaceLogicalBox(); WINDOWBOX.has_value()) {
+            cutout = WINDOWBOX.value();
+            cutout->translate(presentation.workspaceOffset + presentation.floatingOffset);
+            cutout->translate(-m_renderData.pMonitor->m_position);
+            cutout->scale(m_renderData.pMonitor->m_scale).round();
+            cutoutRadius = Math::SCornerRadii{PWINDOW->presentation().rounding()} * m_renderData.pMonitor->m_scale;
         }
+    }
+
+    if (cutout) {
+        m_renderData.renderModif.applyToBox(*cutout);
+
+        const auto cutoutTopLeft     = cutout->pos() - newBox.pos();
+        const auto cutoutBottomRight = cutoutTopLeft + cutout->size();
+
+        cutoutRadius = cutoutRadius * m_renderData.renderModif.combinedScale();
+        cutoutRadius =
+            Math::SCornerRadii{std::round(cutoutRadius.topLeft), std::round(cutoutRadius.topRight), std::round(cutoutRadius.bottomRight), std::round(cutoutRadius.bottomLeft)}
+                .clamped(cutout->size());
+
+        shader->setUniformFloat2(SHADER_WINDOW_TOP_LEFT, sc<float>(cutoutTopLeft.x), sc<float>(cutoutTopLeft.y));
+        shader->setUniformFloat2(SHADER_WINDOW_BOTTOM_RIGHT, sc<float>(cutoutBottomRight.x), sc<float>(cutoutBottomRight.y));
+        shader->setUniformFloat4(SHADER_THICK, cutoutRadius.topLeft, cutoutRadius.topRight, cutoutRadius.bottomRight, cutoutRadius.bottomLeft);
+
+        drawRegion.subtract(cutout->copy().expand(-std::ceil(cutoutRadius.max())));
     }
 
     if (!drawRegion.empty())
