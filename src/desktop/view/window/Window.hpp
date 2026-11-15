@@ -266,7 +266,9 @@ namespace Desktop::View {
         SP<CWLSurfaceResource>     getSolitaryResource() const;
         void                       tearOnSurfaceCommit(SP<CWLSurfaceResource> surface, bool hadDamage);
         SP<CWLSurfaceResource>     getVideoResource() const;
-        SP<CWLSurfaceResource>     getScanoutResource() const; // the solitary resource, else the video one
+        SP<CWLSurfaceResource>     getScanoutResource() const;         // the solitary resource, else the video one
+        SP<CWLSurfaceResource>     getUnderlayResource() const;        // the one YCbCr layer of an opaque tree, with render:underlay
+        SP<CWLSurfaceResource>     getContentUnderlayResource() const; // its largest opaque RGB dmabuf layer, with render:underlay 2
         std::optional<Vector2D>    calculateExpression(const Math::SExpressionVec2& expr);
         std::optional<Vector2D>    minSize();
         std::optional<Vector2D>    maxSize();
