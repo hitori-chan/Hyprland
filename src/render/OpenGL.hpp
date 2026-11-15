@@ -197,10 +197,11 @@ namespace Render::GL {
         void end(CRenderContext& ctx);
 
         // a monitor frame's target, once its pass knows what it draws (render:direct_composite): the output's buffer
-        // itself when nothing reads the frame back, its uncovered damage cleared; else the work buffer, cleared
-        void preparePassTarget(CRenderContext& ctx, bool readsTarget, const CRegion& uncovered);
-        // the work buffer's deferred clear, before anything draws into it
-        void clearMainIfPending(CRenderContext& ctx);
+        // itself when nothing reads the frame back, its uncovered damage cleared; else the work buffer, cleared over
+        // reach (what the pass draws and a live blur samples) when nothing reads it past that
+        void preparePassTarget(CRenderContext& ctx, bool readsTarget, const CRegion& uncovered, const CRegion& reach);
+        // the work buffer's deferred clear, before anything draws into it: the whole buffer, or reach alone
+        void clearMainIfPending(CRenderContext& ctx, const CRegion* reach = nullptr);
 
         void renderRect(CRenderContext& ctx, const CBox&, const CHyprColor&, SRectRenderData data);
         void renderTexture(CRenderContext& ctx, SP<ITexture>, const CBox&, STextureRenderData data);
@@ -322,6 +323,7 @@ namespace Render::GL {
         CFramebufferBindingGuard* m_bindingGuard = nullptr;
 
         bool                      canDrawDirect(CRenderContext& ctx);
+        bool                      workBufferReadInReach(CRenderContext& ctx);
 
         struct {
             GLint   x      = 0;

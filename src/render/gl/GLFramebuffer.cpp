@@ -263,11 +263,18 @@ void CGLFramebuffer::invalidate(const std::vector<GLenum>& attachments) {
         m_cleared = false;
 }
 
-void CGLFramebuffer::clearAfterInvalidation() {
+bool CGLFramebuffer::takeClear() {
     if (m_cleared)
-        return;
+        return false;
 
     m_cleared = true;
+    return true;
+}
+
+void CGLFramebuffer::clearAfterInvalidation() {
+    if (!takeClear())
+        return;
+
     glClearColor(0, 0, 0, 0);
     g_pHyprOpenGL->disableScissor();
     glClear(GL_COLOR_BUFFER_BIT);
