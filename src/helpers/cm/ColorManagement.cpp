@@ -299,6 +299,17 @@ static RGBAColor tfInvSRGB(RGBAColor color) {
     return tfInvLinPow(color, SRGB_POW, SRGB_CUT, SRGB_SCALE, SRGB_ALPHA);
 }
 
+static RGBAColor tfInvExtSRGB(RGBAColor color) {
+    // EXT sRGB is the sRGB transfer function mirrored around 0.
+    const auto absColor = tfInvSRGB({{.r = abs(color.c.r), .g = abs(color.c.g), .b = abs(color.c.b), .a = color.c.a}});
+    return {{
+        .r = absColor.c.r * sign(color.c.r),
+        .g = absColor.c.g * sign(color.c.g),
+        .b = absColor.c.b * sign(color.c.b),
+        .a = absColor.c.a,
+    }};
+}
+
 static RGBAColor tfInvBT709(RGBAColor color) {
     return tfInvLinPow(color, BT709_POW, BT709_CUT, BT709_SCALE, BT709_ALPHA);
 }
@@ -314,7 +325,8 @@ static RGBAColor tfInvBT1886(RGBAColor color, double black) {
 }
 
 static RGBAColor tfInvXVYCC(RGBAColor color) {
-    // The inverse transfer function for XVYCC is the BT.709 transfer function mirrored around 0.
+    // The inverse transfer function for XVYCC is the BT.709 transfer function mirrored around 0,
+    // same as what EXT sRGB is to sRGB.
     const auto absColor = tfInvBT709({{.r = abs(color.c.r), .g = abs(color.c.g), .b = abs(color.c.b), .a = color.c.a}});
     return {{
         .r = absColor.c.r * sign(color.c.r),
@@ -357,6 +369,17 @@ static RGBAColor tfSRGB(RGBAColor color) {
     return tfLinPow(color, SRGB_POW, SRGB_CUT, SRGB_SCALE, SRGB_ALPHA);
 }
 
+static RGBAColor tfExtSRGB(RGBAColor color) {
+    // EXT sRGB is the sRGB transfer function mirrored around 0.
+    const auto absColor = tfSRGB({{.r = abs(color.c.r), .g = abs(color.c.g), .b = abs(color.c.b), .a = color.c.a}});
+    return {{
+        .r = absColor.c.r * sign(color.c.r),
+        .g = absColor.c.g * sign(color.c.g),
+        .b = absColor.c.b * sign(color.c.b),
+        .a = absColor.c.a,
+    }};
+}
+
 static RGBAColor tfBT709(RGBAColor color) {
     return tfLinPow(color, BT709_POW, BT709_CUT, BT709_SCALE, BT709_ALPHA);
 }
@@ -371,7 +394,8 @@ static RGBAColor tfBT1886(RGBAColor color, double black) {
 }
 
 static RGBAColor tfXVYCC(RGBAColor color) {
-    // The transfer function for XVYCC is the BT.709 transfer function mirrored around 0.
+    // The transfer function for XVYCC is the BT.709 transfer function mirrored around 0,
+    // same as what EXT sRGB is to sRGB.
     const auto absColor = tfBT709({{.r = abs(color.c.r), .g = abs(color.c.g), .b = abs(color.c.b), .a = color.c.a}});
     return {{
         .r = absColor.c.r * sign(color.c.r),
@@ -428,6 +452,7 @@ static RGBAColor toLinearRGB(RGBAColor color, eTransferFunction tf, double bt188
         case CM_TRANSFER_FUNCTION_GAMMA22: return tfGamma(color, 2.2);
         case CM_TRANSFER_FUNCTION_GAMMA28: return tfGamma(color, 2.8);
         case CM_TRANSFER_FUNCTION_HLG: return tfInvHLG(color);
+        case CM_TRANSFER_FUNCTION_EXT_SRGB: return tfInvExtSRGB(color);
         case CM_TRANSFER_FUNCTION_BT1886: return tfInvBT1886(color, bt1886Black);
         case CM_TRANSFER_FUNCTION_ST240: return tfInvST240(color);
         case CM_TRANSFER_FUNCTION_LOG_100: return tfLog(color, 2.0);
@@ -446,6 +471,7 @@ static RGBAColor fromLinearRGB(RGBAColor color, eTransferFunction tf, double bt1
         case CM_TRANSFER_FUNCTION_GAMMA22: return tfGamma(color, 1.0 / 2.2);
         case CM_TRANSFER_FUNCTION_GAMMA28: return tfGamma(color, 1.0 / 2.8);
         case CM_TRANSFER_FUNCTION_HLG: return tfHLG(color);
+        case CM_TRANSFER_FUNCTION_EXT_SRGB: return tfExtSRGB(color);
         case CM_TRANSFER_FUNCTION_BT1886: return tfBT1886(color, bt1886Black);
         case CM_TRANSFER_FUNCTION_ST240: return tfST240(color);
         case CM_TRANSFER_FUNCTION_LOG_100: return tfInvLog(color, 2.0, 0.01);
@@ -513,8 +539,15 @@ RGBAColor NColorManagement::convertColor(RGBAColor color, PImageDescription srcD
         if (settings.needsTonemap)
             color = tonemap(color, settings.dstPrimaries2XYZ, settings.maxLuminance, settings.dstMaxLuminance, settings.dstRefLuminance);
 
+        // the HDR work buffer in extended sRGB, the only such target with the SDR mod, takes it in linear light as the linear work buffer does
+        const bool MOD_LINEAR = dstDesc->value().transferFunction == CM_TRANSFER_FUNCTION_EXT_SRGB;
+        if (settings.needsSDRmod && MOD_LINEAR) {
+            color = saturate(color, settings.dstPrimaries2XYZ, settings.sdrSaturation);
+            color *= settings.sdrBrightnessMultiplier;
+        }
+
         color = fromLinearNit(color, dstDesc->value().transferFunction, settings.dstTFRange, settings.bt1886Black);
-        if (settings.needsSDRmod) {
+        if (settings.needsSDRmod && !MOD_LINEAR) {
             color = saturate(color, settings.dstPrimaries2XYZ, settings.sdrSaturation);
             color *= settings.sdrBrightnessMultiplier;
         }

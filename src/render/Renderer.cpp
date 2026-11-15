@@ -589,8 +589,7 @@ void IHyprRenderer::bindBackOnMain(CRenderContext& ctx) {
 
 // pushes a surface pass element for each surface in the tree
 // contentOffset: where the root's shown frame starts in its buffer; the subsurfaces sit relative to the buffer
-static void pushSurfaceTree(CRenderContext& ctx, SP<CWLSurfaceResource> root, CSurfacePassElement::SRenderData& renderdata, bool rootIsMain,
-                            const Vector2D& contentOffset = {}) {
+static void pushSurfaceTree(CRenderContext& ctx, SP<CWLSurfaceResource> root, CSurfacePassElement::SRenderData& renderdata, bool rootIsMain, const Vector2D& contentOffset = {}) {
     root->breadthfirst(
         [&ctx, &renderdata, &root, rootIsMain, &contentOffset](SP<CWLSurfaceResource> s, const Vector2D& offset, void* data) {
             if (!s->m_current.texture)
@@ -2122,7 +2121,9 @@ static bool isSDR2HDR(CRenderContext& ctx, const NColorManagement::SImageDescrip
         (targetImageDescription.transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_ST2084_PQ ||
          targetImageDescription.transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_HLG ||
          (targetImageDescription.transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_EXT_LINEAR &&
-          ctx.m_data.pMonitor->m_imageDescription->value().transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_ST2084_PQ));
+          ctx.m_data.pMonitor->m_imageDescription->value().transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_ST2084_PQ) ||
+         // the HDR work buffer in extended sRGB (render:hdr_blend_space = srgb), the only description with its own range
+         (targetImageDescription.transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_EXT_SRGB && targetImageDescription.tfRange.has_value()));
 }
 
 SCMSettings IHyprRenderer::getCMSettings(CRenderContext& ctx, const NColorManagement::PImageDescription imageDescription,
@@ -2179,17 +2180,19 @@ SCMSettings IHyprRenderer::getCMSettings(CRenderContext& ctx, const NColorManage
     // in HDR, we need to map the sources reference white onto the target by scaling srcTFRange
     const bool SRC_IS_HDR = srcTF == NColorManagement::CM_TRANSFER_FUNCTION_ST2084_PQ || srcTF == NColorManagement::CM_TRANSFER_FUNCTION_HLG ||
         srcTF == NColorManagement::CM_TRANSFER_FUNCTION_EXT_LINEAR;
-    const float SRC_REF = SRC_IS_HDR ? sc<float>(std::max(1U, imageDescription->value().luminances.reference)) : imageDescription->value().getTFRefLuminance();
+    // extended sRGB (the HDR work buffer) keeps its SDR encoding range, but carries a declared reference white like the HDR TFs
+    const bool  SRC_HAS_DECLARED_REF = SRC_IS_HDR || srcTF == NColorManagement::CM_TRANSFER_FUNCTION_EXT_SRGB;
+    const float SRC_REF = SRC_HAS_DECLARED_REF ? sc<float>(std::max(1U, imageDescription->value().luminances.reference)) : imageDescription->value().getTFRefLuminance();
 
     // HDR -> SDR captures of an HDR output: map the output's SDR black and white to the capture's, like the mirror copy
     const auto& MON_DESC   = ctx.m_data.pMonitor->m_imageDescription->value();
     const auto  DST_TF     = targetImageDescription->value().transferFunction;
-    const bool  ANCHOR_SDR = ctx.m_captureTonemap && SRC_IS_HDR && MON_DESC.transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_ST2084_PQ &&
+    const bool  ANCHOR_SDR = ctx.m_captureTonemap && SRC_HAS_DECLARED_REF && MON_DESC.transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_ST2084_PQ &&
         (DST_TF == NColorManagement::CM_TRANSFER_FUNCTION_SRGB || DST_TF == NColorManagement::CM_TRANSFER_FUNCTION_GAMMA22);
     const float SDR_WHITE          = sc<float>(std::max(1, sdrMaxLuminance));
     const float DST_REF            = sc<float>(targetImageDescription->value().luminances.reference);
     const float REF_SCALE          = needsSDRmod ? 1.F : ANCHOR_SDR ? sc<float>(std::max(1U, MON_DESC.luminances.reference)) / SRC_REF * DST_REF / SDR_WHITE : DST_REF / SRC_REF;
-    const float SRC_MAX            = SRC_IS_HDR ? maxLuminance : srcTFMax;
+    const float SRC_MAX            = SRC_IS_HDR ? maxLuminance : (srcTF == NColorManagement::CM_TRANSFER_FUNCTION_EXT_SRGB ? std::max(srcTFMax, maxLuminance) : srcTFMax);
     const float scaledMaxLuminance = SRC_MAX * REF_SCALE;
 
     const bool  needsTonemap = scaledMaxLuminance >= dstMaxLuminance * 1.01;
