@@ -259,9 +259,17 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
     else if (ctx.m_data.pMonitor)
         ctx.m_data.pMonitor->m_blurFBShouldRender = willPrecomputeBlur;
 
-    // a monitor's frame: its target, now that the pass knows what it draws (the work buffer, or the output's buffer)
-    if (const auto GL = Render::renderer()->glBackend(); GL && this == &ctx.m_pass)
-        GL->preparePassTarget(ctx, readsTarget(), m_uncovered);
+    // a monitor's frame: its target, now that the pass knows what it draws (the work buffer, or the output's buffer). The
+    // work buffer is read over the damage and, under a live blur, what the blur samples past it; and one pixel round
+    // both, which end()'s linearly filtered copy may weigh at a damage edge (an uncleared FP16 texel can be a NaN)
+    if (const auto GL = Render::renderer()->glBackend(); GL && this == &ctx.m_pass) {
+        CRegion reach = m_damage.copy();
+        if (willBlur)
+            Render::renderer()->expandBlurDamage(reach, pMonitor);
+        reach.expand(1);
+        reach.intersect(CBox{{}, pMonitor->m_transformedSize});
+        GL->preparePassTarget(ctx, readsTarget(), m_uncovered, reach);
+    }
 
     if (m_passElements.empty())
         return {};
