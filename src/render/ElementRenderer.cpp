@@ -558,7 +558,8 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
         const auto& surface = element->m_data.surface;
         const auto& box     = element->m_data.box;
         CRegion     inverseOpaque;
-        if (element->m_data.a >= 1.f && surface && std::round(surface->m_current.size.x * m_renderData.pMonitor->m_scale) == box.w &&
+        // the surface's overall opacity (hyprland-surface-v1) leaves its opaque region translucent too
+        if (element->m_data.a * element->m_data.overallA >= 1.f && surface && std::round(surface->m_current.size.x * m_renderData.pMonitor->m_scale) == box.w &&
             std::round(surface->m_current.size.y * m_renderData.pMonitor->m_scale) == box.h) {
             pixman_box32_t surfbox = {0, 0, surface->m_current.size.x * surface->m_current.scale, surface->m_current.size.y * surface->m_current.scale};
             inverseOpaque          = surface->m_current.opaque;
@@ -574,14 +575,14 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
             inverseOpaque = {0, 0, element->m_data.box.width, element->m_data.box.height};
 
         inverseOpaque.scale(m_renderData.pMonitor->m_scale);
+        inverseOpaque.translate(box.pos());
+        m_renderData.renderModif.applyToRegion(inverseOpaque);
+        inverseOpaque.intersect(element->m_data.damage);
         element->m_data.blockBlurOptimization = element->usesLiveBlur(ctx);
 
         //   vvv TODO: layered blur fbs?
         SP<IFramebuffer> blurredFB;
         if (element->m_data.blockBlurOptimization.value_or(false)) {
-            inverseOpaque.translate(box.pos());
-            m_renderData.renderModif.applyToRegion(inverseOpaque);
-            inverseOpaque.intersect(element->m_data.damage);
             auto patternBox = element->m_data.blurPatternBox.value_or(box);
             m_renderData.renderModif.applyToBox(patternBox);
             std::optional<SBlurShape> shape;
@@ -603,6 +604,21 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
             element->m_data.blurredBG = g_pHyprRenderer->getBlurTexture(ctx);
 
         transformClipRegion();
+
+        // The blurred background shows only where the surface is not opaque: draw the opaque part without it, so
+        // its pixels do not sample a blur they multiply by zero.
+        CRegion opaquePart = element->m_data.damage.copy().subtract(inverseOpaque);
+        if (!opaquePart.empty()) {
+            element->m_data.damage = opaquePart;
+            element->m_data.blur   = false;
+            draw(ctx, element, damage);
+            element->m_data.blur = true;
+
+            if (inverseOpaque.empty())
+                return;
+            element->m_data.damage = inverseOpaque;
+        }
+
         draw(ctx, element, damage);
     } else {
         transformClipRegion();
