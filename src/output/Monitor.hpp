@@ -440,6 +440,7 @@ namespace Monitor {
         PHLWINDOWREF                        m_previousFSWindow;
         uint64_t                            m_previousFSDescId = 0;
         PHLWINDOWREF                        m_previousCTMWindow; // the window the CTM was last set for: the fullscreen one, or an underlay's
+        bool                                m_previousFSVideo = false;
         PHLWINDOWREF                        m_autoHDRWindow;
         bool                                m_needsHDRupdate         = false;
         bool                                m_hdrMetadataFromSurface = false;
