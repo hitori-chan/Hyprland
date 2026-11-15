@@ -95,6 +95,7 @@ CMonitorColorController::CMonitorColorController(CMonitor* monitor) : m_monitor(
 
 void CMonitorColorController::invalidate() {
     m_previousFSWindow.reset();
+    m_previousCTMWindow.reset();
 }
 
 void CMonitorColorController::markCTMDirty() {
@@ -118,7 +119,7 @@ void CMonitorColorController::applyAutoHDR(bool wantHDR, bool configuredHDR) {
     const auto targetCM = wantHDR ? pMonitor->getAutoHDRType() : pMonitor->m_cmType;
     LOG(Log::INFO, "[CM] Auto HDR: changing monitor cm to {}", sc<uint8_t>(targetCM));
     pMonitor->applyCMType(targetCM, pMonitor->m_sdrEotf);
-    m_previousFSWindow.reset(); // trigger CTM update
+    invalidate(); // trigger CTM update
 }
 
 void CMonitorColorController::apply() {
@@ -225,17 +226,25 @@ void CMonitorColorController::apply() {
     if (*PCT)
         pMonitor->m_output->state->setContentType(NContentType::toDRM(FULLSCREEN_WINDOW ? FULLSCREEN_WINDOW->getContentType() : CONTENT_TYPE_NONE));
 
-    const auto FS_DESC    = FULLSCREEN_WINDOW ? pMonitor->getFSImageDescription() : std::nullopt;
-    const auto FS_DESC_ID = FS_DESC.has_value() ? FS_DESC.value()->id() : 0;
+    // a window's content under the composite (render:underlay 2) reaches the DCP as is, as a fullscreen window's in a direct
+    // scan-out: the CTM converts it, and the composite skips its CM (getFSImageDescription() gives the content's)
+    const bool CONTENT_UNDERLAY = pMonitor->m_underlay.entered && !pMonitor->m_underlay.video;
+    const auto CTM_WINDOW       = CONTENT_UNDERLAY ? pMonitor->m_underlay.window.lock() : FULLSCREEN_WINDOW;
+    const bool RAW              = CONTENT_UNDERLAY || !pMonitor->m_lastScanout.expired();
+    const auto FS_DESC          = CTM_WINDOW ? pMonitor->getFSImageDescription() : std::nullopt;
+    const auto FS_DESC_ID       = FS_DESC.has_value() ? FS_DESC.value()->id() : 0;
 
-    if (FULLSCREEN_WINDOW != m_previousFSWindow || FS_DESC_ID != m_previousFSDescId || (!FULLSCREEN_WINDOW && m_noShaderCTM) || m_ctmUpdated) {
-        const bool INTEROP  = (*PNSINTEROP == 1 || (*PNSINTEROP == 2 && FULLSCREEN_WINDOW && FULLSCREEN_WINDOW->getContentType() == CONTENT_TYPE_NONE));
-        bool       resetCTM = !FULLSCREEN_WINDOW;
-        if (FULLSCREEN_WINDOW) {
+    if (CTM_WINDOW != m_previousCTMWindow || FS_DESC_ID != m_previousFSDescId || (!CTM_WINDOW && m_noShaderCTM) || m_ctmUpdated) {
+        m_previousCTMWindow = CTM_WINDOW;
+
+        // the display's CTM would also hit an underlay's video on the primary: its frame takes the shader's CM, as a windowed one
+        const bool UNDERLAY = pMonitor->m_underlay.entered && pMonitor->m_underlay.video;
+        const bool INTEROP  = (*PNSINTEROP == 1 || (*PNSINTEROP == 2 && CTM_WINDOW && CTM_WINDOW->getContentType() == CONTENT_TYPE_NONE));
+        bool       resetCTM = !CTM_WINDOW || UNDERLAY;
+        if (CTM_WINDOW && !UNDERLAY) {
             if (*PNONSHADER == CM_NS_IGNORE)
                 resetCTM = true;
-            else if (pMonitor->needsCM() && pMonitor->canNoShaderCM(!pMonitor->m_lastScanout.expired()) && FS_DESC.has_value() &&
-                     (*PNONSHADER != CM_NS_ONDEMAND || !pMonitor->m_lastScanout.expired())) {
+            else if (pMonitor->needsCM() && pMonitor->canNoShaderCM(RAW) && FS_DESC.has_value() && (*PNONSHADER != CM_NS_ONDEMAND || RAW)) {
                 LOG(Log::INFO, "[CM] Updating fullscreen CTM");
                 m_noShaderCTM   = true;
                 m_ctmUpdated    = false;

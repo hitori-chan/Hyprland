@@ -61,6 +61,13 @@ void Monitor::Damage::surface(SP<CWLSurfaceResource> pSurface, double x, double 
         if (!EXTENTS.overlaps(m->logicalBox()))
             continue;
 
+        // an underlay's video is on the primary plane, a hole in the frame: its new buffer flips the primary alone
+        if (m->m_underlay.entered && m->m_underlay.surface == pSurface) {
+            m->m_underlay.videoDamaged = true;
+            m->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_NEEDS_FRAME);
+            continue;
+        }
+
         m->addDamage(surfaceDamageToPixels(damage, position - m->m_position, m->m_scale));
     }
 

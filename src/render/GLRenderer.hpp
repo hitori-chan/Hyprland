@@ -57,7 +57,8 @@ namespace Render::GL {
 
       private:
         void                 preRender(PHLMONITOR pMonitor);
-        void                 submitBufferUses(std::vector<SSurfaceBufferUse> uses, PHLMONITOR inFenceMonitor, const std::function<void()>& renderingDoneCallback);
+        void                 submitBufferUses(std::vector<SSurfaceBufferUse> uses, PHLMONITOR inFenceMonitor, const std::function<void()>& renderingDoneCallback,
+                                              SP<Aquamarine::IBuffer> overlayBuffer = nullptr); // an underlay's frame, on the overlay plane with its fence
         void                 renderOffToMain(CRenderContext& ctx, SP<IFramebuffer> off) override;
         SP<IRenderbuffer>    getOrCreateRenderbufferInternal(SP<Aquamarine::IBuffer> buffer, uint32_t fmt) override;
         bool                 beginRenderInternal(CRenderContext& ctx, PHLMONITOR pMonitor, CRegion& damage, bool simple = false) override;
