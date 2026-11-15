@@ -23,6 +23,8 @@ namespace Render::GL {
 
         // clear at most once per invalidate()
         void clearAfterInvalidation();
+        // the clear's turn since invalidate(), for a caller that clears in part: false when it was taken already
+        bool takeClear();
 
       protected:
         bool internalAlloc(int w, int h, DRMFormat format = DRM_FORMAT_ARGB8888) override;
