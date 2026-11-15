@@ -127,6 +127,10 @@ SRenderResult CHyprGLRenderer::endRender(const std::function<void()>& renderingD
     const auto        PMONITOR = m_context.m_data.pMonitor;
     const auto        mode     = m_context.m_mode;
 
+    // over an underlay's video, the frame goes to the overlay plane with its fence; the primary takes the video's buffer
+    const bool UNDERLAY = mode == RENDER_MODE_NORMAL && m_context.underlay();
+    const auto BUFFER   = m_context.m_currentBuffer;
+
     m_context.m_data.damage = m_context.m_pass.render(m_context, m_context.m_data.damage);
 
     if (mode != RENDER_MODE_TO_BUFFER_READ_ONLY)
@@ -136,8 +140,10 @@ SRenderResult CHyprGLRenderer::endRender(const std::function<void()>& renderingD
         .finalDamage = m_context.m_data.damage,
     };
 
-    if (mode == RENDER_MODE_NORMAL)
-        PMONITOR->m_output->state->setBuffer(m_context.m_currentBuffer);
+    if (UNDERLAY)
+        PMONITOR->m_output->state->setOverlayBuffer(BUFFER);
+    else if (mode == RENDER_MODE_NORMAL)
+        PMONITOR->m_output->state->setBuffer(BUFFER);
 
     // All draws use the same EGL context, so this submission also covers earlier
     // snapshots and aborted draws. Detach their locks before resetting the session.
@@ -151,7 +157,7 @@ SRenderResult CHyprGLRenderer::endRender(const std::function<void()>& renderingD
     if (mode == RENDER_MODE_FULL_FAKE)
         return result;
 
-    submitBufferUses(std::move(completedBuffers), mode == RENDER_MODE_NORMAL ? PMONITOR.lock() : PHLMONITOR{}, renderingDoneCallback);
+    submitBufferUses(std::move(completedBuffers), mode == RENDER_MODE_NORMAL ? PMONITOR.lock() : PHLMONITOR{}, renderingDoneCallback, UNDERLAY ? BUFFER : nullptr);
 
     return result;
 }
@@ -164,7 +170,8 @@ void CHyprGLRenderer::syncPendingBufferUses() {
     submitBufferUses(std::exchange(m_pendingBufferUses, {}), nullptr, {});
 }
 
-void CHyprGLRenderer::submitBufferUses(std::vector<SSurfaceBufferUse> uses, PHLMONITOR inFenceMonitor, const std::function<void()>& renderingDoneCallback) {
+void CHyprGLRenderer::submitBufferUses(std::vector<SSurfaceBufferUse> uses, PHLMONITOR inFenceMonitor, const std::function<void()>& renderingDoneCallback,
+                                       SP<Aquamarine::IBuffer> overlayBuffer) {
     if (!explicitSyncSupported()) {
         LOG(Log::TRACE, "renderer: Explicit sync unsupported, falling back to implicit in endRender");
 
@@ -186,7 +193,10 @@ void CHyprGLRenderer::submitBufferUses(std::vector<SSurfaceBufferUse> uses, PHLM
         const bool asyncReleaseReady = completionFD.isValid() && attachSurfaceBufferReleaseFences(uses, eglSync->fd());
         if (inFenceMonitor) {
             inFenceMonitor->m_inFence = eglSync->takeFd();
-            inFenceMonitor->m_output->state->setExplicitInFence(inFenceMonitor->m_inFence.get());
+            if (overlayBuffer)
+                inFenceMonitor->m_output->state->setOverlayBuffer(overlayBuffer, inFenceMonitor->m_inFence.get());
+            else
+                inFenceMonitor->m_output->state->setExplicitInFence(inFenceMonitor->m_inFence.get());
         }
 
         // This may run inline. Finish all monitor bookkeeping before handing off.
