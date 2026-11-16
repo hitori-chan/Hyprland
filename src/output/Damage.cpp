@@ -64,6 +64,15 @@ void Monitor::Damage::surface(SP<CWLSurfaceResource> pSurface, double x, double 
         // an underlay's video is on the primary plane, a hole in the frame: its new buffer flips the primary alone
         if (m->m_underlay.entered && m->m_underlay.surface == pSurface) {
             m->m_underlay.videoDamaged = true;
+
+            // but for its part not declared opaque, which the composite draws
+            if (!m->m_underlay.composited.empty()) {
+                auto composited = surfaceDamageToPixels(damage, position - m->m_position, m->m_scale);
+                composited.intersect(m->m_underlay.composited);
+                if (!composited.empty())
+                    m->addDamage(composited);
+            }
+
             m->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_NEEDS_FRAME);
             continue;
         }

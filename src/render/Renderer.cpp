@@ -706,7 +706,26 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
                                       std::round(ctx.m_underlay.round.bottomLeft)};
                 data.roundingPower = ctx.m_underlay.roundingPower;
                 data.punch         = true;
+                data.punchExcept   = ctx.m_underlay.composited;
                 addPassElement(ctx, makeUnique<CRectPassElement>(data));
+
+                // its part not declared opaque (a client's rounded corners) is drawn as the composite would, over what is under it
+                if (!ctx.m_underlay.composited.empty() && !hidden[i]) {
+                    const auto CLIP        = renderdata.clipBox;
+                    renderdata.localPos    = s == pWindow->wlSurface()->resource() ? offset : offset - pWindow->contentOffset();
+                    renderdata.texture     = s->m_current.texture;
+                    renderdata.surface     = s;
+                    renderdata.mainSurface = s == pWindow->wlSurface()->resource();
+                    // not hidden (the guard): the previous surface's value would drop this part's blur
+                    renderdata.hiddenByOpaque = false;
+                    ctx.m_underlay.composited.forEachRect([&ctx, &renderdata, &CLIP](const auto& r) {
+                        const CBox RECT{sc<double>(r.x1), sc<double>(r.y1), sc<double>(r.x2 - r.x1), sc<double>(r.y2 - r.y1)};
+                        renderdata.clipBox = CLIP.empty() ? RECT : RECT.intersection(CLIP);
+                        if (!renderdata.clipBox.empty())
+                            addPassElement(ctx, makeUnique<CSurfacePassElement>(renderdata));
+                    });
+                    renderdata.clipBox = CLIP;
+                }
                 renderdata.surfaceCounter++;
                 continue;
             }
@@ -1833,7 +1852,8 @@ bool IHyprRenderer::beginRender(PHLMONITOR pMonitor, CRegion& damage, eRenderMod
                                 .hole          = pMonitor->m_underlay.placement.destination,
                                 .round         = pMonitor->m_underlay.round,
                                 .roundingPower = pMonitor->m_underlay.roundingPower,
-                                .shape         = pMonitor->m_underlay.shape};
+                                .shape         = pMonitor->m_underlay.shape,
+                                .composited    = pMonitor->m_underlay.composited};
 
     if (!buffer) {
         const auto SWAPCHAIN      = UNDERLAY ? pMonitor->m_underlay.swapchain : pMonitor->m_output->swapchain;
