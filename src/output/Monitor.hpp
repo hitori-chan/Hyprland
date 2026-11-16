@@ -173,6 +173,7 @@ namespace Monitor {
             Math::SCornerRadii                         round;        // the hole's corners, in output pixels, as the surface's
             float                                      roundingPower = 2.F;
             CBox                                       shape;                         // a window's video at its window's corners: the window's box, in output pixels
+            CRegion                                    composited;                    // in output pixels: the content's part not declared opaque, composited over it
             Aquamarine::COutputState::SBufferPlacement placement;                     // its place on the primary, as last tested
             uint32_t                                   format   = DRM_FORMAT_INVALID; // its buffer's layout, as last tested
             uint64_t                                   modifier = DRM_FORMAT_MOD_INVALID;
@@ -565,8 +566,9 @@ namespace Monitor {
         CBox                                                      underlayCorners(PHLWINDOW window, const CBox& hole);
         NColorManagement::PImageDescription                       underlayContentDescription(PHLWINDOW window, SP<CWLSurfaceResource> content);
         std::optional<Aquamarine::COutputState::SBufferPlacement> underlayPlacement(PHLWINDOW window, SP<CWLSurfaceResource> video);
-        bool underlayBlockedByCM(PHLWINDOW window, SP<CWLSurfaceResource> video, const Aquamarine::COutputState::SBufferPlacement& placement);
-        bool ensureUnderlaySwapchain();
+        bool    underlayBlockedByCM(PHLWINDOW window, SP<CWLSurfaceResource> video, const Aquamarine::COutputState::SBufferPlacement& placement);
+        CRegion underlayComposited(SP<CWLSurfaceResource> surface, const Aquamarine::COutputState::SBufferPlacement& placement);
+        bool    ensureUnderlaySwapchain();
 
         // Resources
         UP<Monitor::CMonitorResources> m_resources;
