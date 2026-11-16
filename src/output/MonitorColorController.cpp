@@ -182,8 +182,12 @@ void CMonitorColorController::apply() {
             if (KEEP_SURFACE_METADATA)
                 applySurfaceHDRMetadata(SURF, pMonitor, false);
             else {
-                const auto WANTED  = wantHDR ? createHDRMetadata(pMonitor->m_imageDescription->value(), pMonitor) : NO_HDR_METADATA;
+                auto       WANTED  = wantHDR ? createHDRMetadata(pMonitor->m_imageDescription->value(), pMonitor) : NO_HDR_METADATA;
                 const auto CURRENT = pMonitor->m_output->state->state().hdrMetadata;
+
+                // the desktop's MaxCLL follows the HDR content shown (render:cm_hdr_headroom)
+                if (wantHDR && pMonitor->hdrHeadroomApplies())
+                    WANTED.hdmi_metadata_type1.max_cll = pMonitor->hdrHeadroomMaxCLL();
 
                 // Required in order to clear stale HDR metadata
                 const bool INITIAL_SDR          = !m_needsHDRupdate && !wantHDR;
