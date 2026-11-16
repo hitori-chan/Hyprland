@@ -91,6 +91,7 @@ namespace Render {
             Math::SCornerRadii     round; // a window's content: its corners, as the renderer rounds the surface
             float                  roundingPower = 2.F;
             CBox                   shape; // a window's video at its window's corners: the window's box, whose rounded shape the hole takes
+            CRegion                composited; // in output pixels: the content's part not declared opaque, drawn as the composite would
         } m_underlay;
         bool underlay() const;
 
