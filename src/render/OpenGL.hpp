@@ -210,6 +210,12 @@ namespace Render::GL {
         void end(CRenderContext& ctx);
         void checkResetStatus();
 
+        // a monitor frame's target, once its pass knows what it draws (render:direct_composite): the output's buffer
+        // itself when nothing reads the frame back, its uncovered damage cleared; else the work buffer, cleared
+        void preparePassTarget(CRenderContext& ctx, bool readsTarget, const CRegion& uncovered);
+        // the work buffer's deferred clear, before anything draws into it
+        void clearMainIfPending(CRenderContext& ctx);
+
         void renderRect(CRenderContext& ctx, const CBox&, const CHyprColor&, SRectRenderData data);
         void renderTexture(CRenderContext& ctx, SP<ITexture>, const CBox&, STextureRenderData data);
         void renderTextureMesh(CRenderContext& ctx, SP<ITexture>, const CBox&, const std::vector<SMeshRenderVertex>& vertices, STextureRenderData data);
@@ -325,6 +331,8 @@ namespace Render::GL {
         EGLDeviceEXT                   m_eglDevice  = nullptr;
 
         CFramebufferBindingGuard*      m_bindingGuard = nullptr;
+
+        bool                      canDrawDirect(CRenderContext& ctx);
 
         struct {
             GLint   x      = 0;
