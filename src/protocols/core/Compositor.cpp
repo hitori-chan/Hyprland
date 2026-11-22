@@ -18,6 +18,7 @@
 #include "protocols/types/SurfaceRole.hpp"
 #include "render/Texture.hpp"
 #include "../../desktop/view/window/Window.hpp"
+#include "../../desktop/view/window/WindowFrameThrottle.hpp"
 #include <cstring>
 
 using namespace NColorManagement;
@@ -413,6 +414,21 @@ void CWLSurfaceResource::sendPreferredScale(int32_t scale) {
 }
 
 void CWLSurfaceResource::frame(const Time::steady_tp& now) {
+    if (m_current.callbacks.empty())
+        return;
+
+    // a window's max_fps sends its surfaces' callbacks together, on the refreshes it allows
+    const auto WINDOW = m_hlSurface ? Desktop::View::CWindow::ownerOf(m_hlSurface->view()) : nullptr;
+    if (WINDOW && WINDOW->frameThrottle().limits()) {
+        if (WINDOW->frameThrottle().frame(now))
+            sendFrameCallbacks(now);
+        return;
+    }
+
+    sendFrameCallbacks(now);
+}
+
+void CWLSurfaceResource::sendFrameCallbacks(const Time::steady_tp& now) {
     if (m_current.callbacks.empty())
         return;
 
