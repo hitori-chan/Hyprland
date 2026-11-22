@@ -81,6 +81,7 @@ static const std::vector<std::string> EFFECT_STRINGS = {
     "confine_pointer",        //
     "no_xdg_drags",           //
     "decorations",            //
+    "max_fps",                //
     "__internal_last_static", //
 };
 
@@ -178,4 +179,5 @@ CWindowRuleEffectContainer::CWindowRuleEffectContainer() : IEffectContainer<eWin
     registerStaticEffect(WINDOW_RULE_EFFECT_CONFINE_POINTER, boolValue("confine_pointer"));
     registerStaticEffect(WINDOW_RULE_EFFECT_NO_XDG_DRAGS, boolValue("no_xdg_drags"));
     registerStaticEffect(WINDOW_RULE_EFFECT_DECORATIONS, stringValue("decorations"));
+    registerStaticEffect(WINDOW_RULE_EFFECT_MAX_FPS, intValue("max_fps", 0, 0));
 }
