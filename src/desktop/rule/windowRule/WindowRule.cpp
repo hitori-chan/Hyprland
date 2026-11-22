@@ -1,4 +1,5 @@
 #include "WindowRule.hpp"
+#include "../Engine.hpp"
 #include "../../view/window/Window.hpp"
 #include "../../view/window/WindowGroupMembership.hpp"
 #include "../../../output/Monitor.hpp"
@@ -323,6 +324,15 @@ static std::expected<WindowRuleEffectValue, std::string> parseWindowRuleEffect(C
             return *parsed;
         }
 
+        case WINDOW_RULE_EFFECT_MAX_FPS: {
+            auto parsed = parseInt(EFFECT_NAME, raw);
+            if (!parsed)
+                return std::unexpected(parsed.error());
+            if (*parsed < 0)
+                return std::unexpected(std::format("{} rule \"{}\" must be non-negative", EFFECT_NAME, raw));
+            return *parsed;
+        }
+
         case WINDOW_RULE_EFFECT_SCROLLING_WIDTH: {
             auto parsed = parseFloat(EFFECT_NAME, raw);
             if (!parsed)
@@ -469,6 +479,8 @@ bool CWindowRule::matches(PHLWINDOW w, bool allowEnvLookup) {
                 break;
             case RULE_PROP_CSD:
                 if (!engine->match(w->backend().traits().csd))
+            case RULE_PROP_ON_BATTERY:
+                if (!engine->match(ruleEngine()->onBattery()))
                     return false;
                 break;
 
