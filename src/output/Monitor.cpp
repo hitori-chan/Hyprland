@@ -80,6 +80,9 @@ using namespace Desktop::View;
 using namespace Render::GL;
 using namespace Monitor;
 
+static constexpr auto FORMATS_10BIT = std::to_array<uint32_t>({DRM_FORMAT_XRGB2101010, DRM_FORMAT_XBGR2101010});
+static constexpr auto FORMATS_8BIT  = std::to_array<uint32_t>({DRM_FORMAT_XRGB8888, DRM_FORMAT_XBGR8888});
+
 constexpr const char* drmFormatToString(uint32_t drmFormat) {
     switch (drmFormat) {
         case DRM_FORMAT_XRGB2101010: return "DRM_FORMAT_XRGB2101010";
@@ -602,6 +605,13 @@ void CMonitor::applyCMType(NCMType::eCMType cmType, NTransferFunction::eTF cmSdr
         default: UNREACHABLE();
     }
 
+    // SDR content goes into the output between these: the rule's, but under auto HDR an HDR rule's, so a fullscreen client
+    // gets the same PQ either way: black at the panel's (sdr_min_luminance 0, not SDR's 0.2: a grey film) and white at the
+    // HDR description's reference (203, where the driver puts the brightness), not SDR's 80 (SDR at 40 % of it)
+    const bool AUTO_HDR = inAutoHDR();
+    m_sdrMinLuminance   = AUTO_HDR ? 0.F : m_activeMonitorRule.m_sdrMinLuminance;
+    m_sdrMaxLuminance   = AUTO_HDR ? sc<int>(m_imageDescription->value().getTFRefLuminance()) : m_activeMonitorRule.m_sdrMaxLuminance;
+
     if (oldImageDescription != m_imageDescription)
         onImageDescriptionChanged();
 }
@@ -635,9 +645,6 @@ bool CMonitor::applyMonitorRuleSoft(Config::CMonitorRule&& pMonitorRule) {
         }
 
         m_sdrEotf = m_activeMonitorRule.m_sdrEotf;
-
-        m_sdrMinLuminance = m_activeMonitorRule.m_sdrMinLuminance;
-        m_sdrMaxLuminance = m_activeMonitorRule.m_sdrMaxLuminance;
 
         m_minLuminance    = m_activeMonitorRule.m_minLuminance;
         m_maxLuminance    = m_activeMonitorRule.m_maxLuminance;
@@ -956,12 +963,9 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
 
     m_output->state->setMaxBpc(RULE->m_enable10bit ? 10 : 8);
 
-    static constexpr auto formats10bit = std::to_array<uint32_t>({DRM_FORMAT_XRGB2101010, DRM_FORMAT_XBGR2101010});
-    static constexpr auto formats8bit  = std::to_array<uint32_t>({DRM_FORMAT_XRGB8888, DRM_FORMAT_XBGR8888});
-
-    const bool            set10bit = RULE->m_enable10bit && trySetFormat(formats10bit);
+    const bool set10bit = RULE->m_enable10bit && trySetFormat(FORMATS_10BIT);
     if (!set10bit)
-        trySetFormat(formats8bit);
+        trySetFormat(FORMATS_8BIT);
 
     m_enabled10bit = set10bit;
 
@@ -3279,6 +3283,47 @@ bool CMonitor::wantsHDR() {
 
 bool CMonitor::inHDR() {
     return m_output->state->state().hdrMetadata.hdmi_metadata_type1.eotf == 2;
+}
+
+// auto HDR holds the output: an HDR description over the rule's SDR type (render:cm_auto_hdr)
+bool CMonitor::inAutoHDR() {
+    const auto TF = m_imageDescription->value().transferFunction;
+    return m_cmType != NCMType::CM_HDR && m_cmType != NCMType::CM_HDR_EDID && (TF == CM_TRANSFER_FUNCTION_ST2084_PQ || TF == CM_TRANSFER_FUNCTION_EXT_LINEAR);
+}
+
+// auto HDR composites in 10 bits as an HDR rule does (bitdepth 10), and goes back to the rule's depth when it ends: pending
+// until a frame starts outside a direct scan-out or an underlay (the output's format is the client buffer's then), unless the
+// output refused that depth
+bool CMonitor::autoHDRFormatPending() {
+    const bool WANT = m_activeMonitorRule.m_enable10bit || inAutoHDR();
+    if (WANT == m_enabled10bit)
+        m_autoHDRFormatRefused.reset();
+
+    return WANT != m_enabled10bit && m_autoHDRFormatRefused != WANT;
+}
+
+// switched before a frame renders, as the rule switches between frames; the switch damages the monitor
+void CMonitor::autoHDRFormat() {
+    if (!autoHDRFormatPending() || !m_lastScanout.expired() || m_directScanoutIsActive || m_underlay.entered)
+        return;
+
+    const bool WANT     = !m_enabled10bit;
+    const auto PREVIOUS = m_drmFormat;
+    m_output->state->setMaxBpc(WANT ? 10 : 8);
+    if (!trySetFormat(WANT ? std::span<const uint32_t>{FORMATS_10BIT} : std::span<const uint32_t>{FORMATS_8BIT})) {
+        LOG(Log::ERR, "Monitor {}: auto HDR's {} bits refused, keeping {}", m_name, WANT ? 10 : 8, drmFormatToString(PREVIOUS));
+        m_autoHDRFormatRefused = WANT;
+        m_output->state->setMaxBpc(m_enabled10bit ? 10 : 8);
+        trySetFormat(std::array{PREVIOUS});
+        return;
+    }
+
+    LOG(Log::DEBUG, "Monitor {}: auto HDR {}, composited in {}", m_name, inAutoHDR() ? "on" : "off", drmFormatToString(m_drmFormat));
+    m_enabled10bit = WANT;
+    m_resources.reset();
+    if (g_pHyprRenderer && g_pHyprRenderer->glBackend())
+        g_pHyprRenderer->glBackend()->destroyMonitorResources(m_self);
+    g_pHyprRenderer->damageMonitor(m_self.lock());
 }
 
 std::optional<NColorManagement::PImageDescription> CMonitor::getFSImageDescription() {

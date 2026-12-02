@@ -442,6 +442,9 @@ namespace Monitor {
         bool                                                        wantsHDR();
 
         bool                                                        inHDR();
+        bool                                                        inAutoHDR();
+        bool                                                        autoHDRFormatPending();
+        void                                                        autoHDRFormat();
         bool                                                        gammaRampsInUse();
 
         std::optional<NColorManagement::PImageDescription>          getFSImageDescription();
@@ -466,6 +469,7 @@ namespace Monitor {
         PHLWINDOWREF                        m_previousCTMWindow; // the window the CTM was last set for: the fullscreen one, or an underlay's
         bool                                m_previousFSVideo = false;
         PHLWINDOWREF                        m_autoHDRWindow;
+        std::optional<bool>                 m_autoHDRFormatRefused; // the depth the output refused autoHDRFormat() (true 10 bits), not tried again until it wants the other
         bool                                m_needsHDRupdate         = false;
         bool                                m_hdrMetadataFromSurface = false;
         PHLWINDOWREF                        m_hdrMetadataWindow;

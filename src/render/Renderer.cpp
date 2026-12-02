@@ -2438,9 +2438,10 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
 
     // needsFrame can be cleared by commits that didnt consume our damage like a
     // commit while a pageflip was in flight, so pending damage must keep the frame alive.
-    // nor may it end an HDR headroom ramp: each of its frames commits, clearing both, and the next must still step it
+    // nor may it end an HDR headroom ramp: each of its frames commits, clearing both, and the next must still step it; nor
+    // auto HDR's depth switch, which waits for the frame after the one that turned it on or off
     if (!pMonitor->m_output->needsFrame && pMonitor->m_forceFullFrames == 0 && !pMonitor->m_damage.hasChanged() && !pMonitor->m_underlay.videoDamaged &&
-        !pMonitor->hdrHeadroomPending())
+        !pMonitor->hdrHeadroomPending() && !pMonitor->autoHDRFormatPending())
         return;
 
     if (!pMonitor->m_commitCoordinator->canBeginFrame()) {
@@ -2449,6 +2450,7 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     }
 
     pMonitor->hdrHeadroomFrame();
+    pMonitor->autoHDRFormat();
 
     if (*PDEBUGOVERLAY == 1)
         Debug::overlay()->frameData(pMonitor);
@@ -2874,8 +2876,8 @@ void IHyprRenderer::handleFullscreenSettings(PHLMONITOR pMonitor) {
         LOG(Log::TRACE, "Setting wide color gamut {}", needsWCG ? "on" : "off");
         pMonitor->m_output->state->setWideColorGamut(needsWCG);
 
-        // FIXME do not trust enabled10bit, auto switch to 10bit and back if needed
-        if (needsWCG && !pMonitor->m_enabled10bit) {
+        // auto HDR takes 10 bits itself before its next frame (autoHDRFormat())
+        if (needsWCG && !pMonitor->m_enabled10bit && !pMonitor->inAutoHDR()) {
             LOG(Log::WARN, "Wide color gamut is enabled but the display is not in 10bit mode");
             static bool shown = false;
             if (!shown) {
