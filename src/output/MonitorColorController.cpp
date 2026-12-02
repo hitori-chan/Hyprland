@@ -215,8 +215,8 @@ void CMonitorColorController::apply() {
         LOG(Log::TRACE, "Setting wide color gamut {}", needsWCG ? "on" : "off");
         pMonitor->m_output->state->setWideColorGamut(needsWCG);
 
-        // FIXME do not trust enabled10bit, auto switch to 10bit and back if needed
-        if (needsWCG && !pMonitor->m_enabled10bit) {
+        // auto HDR takes 10 bits itself before its next frame (autoHDRFormat())
+        if (needsWCG && !pMonitor->m_enabled10bit && !pMonitor->inAutoHDR()) {
             LOG(Log::WARN, "Wide color gamut is enabled but the display is not in 10bit mode");
             static bool shown = false;
             if (!shown) {
