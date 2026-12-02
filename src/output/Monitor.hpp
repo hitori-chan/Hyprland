@@ -440,6 +440,9 @@ namespace Monitor {
         bool                                                        wantsHDR();
 
         bool                                                        inHDR();
+        bool                                                        inAutoHDR();
+        bool                                                        autoHDRFormatPending();
+        void                                                        autoHDRFormat();
         bool                                                        gammaRampsInUse();
 
         std::optional<NColorManagement::PImageDescription>          getFSImageDescription();
@@ -460,6 +463,7 @@ namespace Monitor {
         bool                                doesNoShaderCM();
 
         bool                                m_enabled = false;
+        std::optional<bool>                 m_autoHDRFormatRefused; // the depth the output refused autoHDRFormat() (true 10 bits), not tried again until it wants the other
 
         NColorManagement::PImageDescription m_imageDescription = NColorManagement::CImageDescription::from(NColorManagement::SImageDescription{});
 
