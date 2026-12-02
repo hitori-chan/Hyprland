@@ -267,6 +267,10 @@ namespace NColorManagement {
         uint32_t maxCLL  = 0;
         uint32_t maxFALL = 0;
 
+        // a PQ description's max_lum as the client gave it, which the protocol replaces by min + 10000: not PQ's range,
+        // but how far the client says its content goes (the HDR headroom's hint alone; 0 when none was given)
+        uint32_t pqDeclaredMax = 0;
+
         // Internal buffers only, never a client's: the luminances in cd/m² the transfer function's 0.0 and 1.0 stand for, whatever SDR setting the caller passes.
         // The HDR work buffer in extended sRGB keeps SDR content's own range here, so SDR content is stored unchanged and HDR content goes above 1.0.
         struct SPCTFRange {
@@ -285,7 +289,7 @@ namespace NColorManagement {
             return isWindows == d2.isWindows && transferFunction == d2.transferFunction && transferFunctionPower == d2.transferFunctionPower &&
                 (primariesNameSet == d2.primariesNameSet && (primariesNameSet ? primariesNamed == d2.primariesNamed : primaries == d2.primaries)) &&
                 masteringPrimaries == d2.masteringPrimaries && luminances == d2.luminances && masteringLuminances == d2.masteringLuminances && maxCLL == d2.maxCLL &&
-                maxFALL == d2.maxFALL && tfRange == d2.tfRange;
+                maxFALL == d2.maxFALL && pqDeclaredMax == d2.pqDeclaredMax && tfRange == d2.tfRange;
         }
 
         const SPCPRimaries& getPrimaries() const {
