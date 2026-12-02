@@ -534,6 +534,13 @@ void CCompositor::initAllSignals() {
                 }
 
                 Config::monitorRuleMgr()->scheduleReload();
+
+                // the reload runs at the next frame and the restore flips with no event: without a frame from here, a
+                // client that waits for its frame callback never draws, and nothing moves until some other damage
+                for (auto const& m : State::monitorState()->monitors()) {
+                    g_pHyprRenderer->damageMonitor(m);
+                }
+
                 Pointer::Cursor::mgr()->syncGsettings();
             } else {
                 LOG(Log::DEBUG, "Session got deactivated!");
