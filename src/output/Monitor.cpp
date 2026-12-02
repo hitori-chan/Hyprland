@@ -3130,14 +3130,41 @@ bool                   CMonitor::hdrHeadroomApplies() {
     return *PHEADROOM == 2 || (*PHEADROOM == 1 && m_name.starts_with("eDP"));
 }
 
+// content asks for headroom when it can go above its reference white, as an EDR layer asks CoreBrightness: PQ, HLG and
+// Windows scRGB by their transfer function; any other (extended sRGB, extended linear, a power curve: Chromium's HDR
+// output) when the luminance range it declares reaches above its reference
+static bool reachesAboveWhite(const SImageDescription& desc) {
+    switch (desc.transferFunction) {
+        case CM_TRANSFER_FUNCTION_ST2084_PQ:
+        case CM_TRANSFER_FUNCTION_HLG: return true;
+        case CM_TRANSFER_FUNCTION_EXT_LINEAR:
+            if (desc.isWindows || desc.primariesNamed == CM_PRIMARIES_SRGB)
+                return true;
+            break;
+        default: break;
+    }
+    return desc.luminances.max > desc.luminances.reference;
+}
+
+// the content's peak where it declares one above its reference white, else its mastering display's, else the range it
+// declares, else all the panel has (the step caps the request at its peak): a peak at white says nothing (Chromium sets
+// MaxCLL 203 over a 203 reference for an HDR video and an SDR page alike, luminances to 1000), and a peak above it
+// keeps the backlight at what the content reaches
 void CMonitor::hdrHeadroomRequest(const SImageDescription& desc) {
-    const bool HDR = desc.transferFunction == CM_TRANSFER_FUNCTION_ST2084_PQ || desc.transferFunction == CM_TRANSFER_FUNCTION_HLG ||
-        (desc.transferFunction == CM_TRANSFER_FUNCTION_EXT_LINEAR && desc.primariesNamed == CM_PRIMARIES_SRGB);
-    if (!HDR)
+    if (!reachesAboveWhite(desc))
         return;
 
-    // the content's own peak, else its mastering display's, else all the panel has
-    m_hdrHeadroom.request = std::max(m_hdrHeadroom.request, desc.getContentMaxLuminance(maxLuminance(HDR_MAX_LUMINANCE)));
+    const auto WHITE = desc.luminances.reference;
+    // PQ's range is always 10000 here (the protocol's rule): the client's own max_lum says more
+    const auto RANGE = desc.transferFunction == CM_TRANSFER_FUNCTION_ST2084_PQ && desc.pqDeclaredMax ? desc.pqDeclaredMax : desc.luminances.max;
+    float      peak  = HDR_MAX_LUMINANCE;
+    for (const auto DECLARED : {desc.maxCLL, desc.masteringLuminances.max, RANGE}) {
+        if (DECLARED > WHITE) {
+            peak = DECLARED;
+            break;
+        }
+    }
+    m_hdrHeadroom.request = std::max(m_hdrHeadroom.request, peak);
 }
 
 // the request is the largest the HDR content shown on the monitor asks for, over its visible layers:
