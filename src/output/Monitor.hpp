@@ -231,6 +231,8 @@ namespace Monitor {
         void                hdrHeadroomFrame();   // a frame begins: the request from the content shown, the ramp advanced
         void                hdrHeadroomStep();    // the ramp advanced; damages the monitor on a step, schedules its frames
         uint16_t            hdrHeadroomMaxCLL();  // the MaxCLL to send: SDR white times the headroom now
+        float               hdrCeiling();         // the PQ level of the panel's peak at the brightness now (0: n/a)
+        void                onBacklightChanged(); // the brightness moved: the HDR description's ceiling with it
         bool                hdrHeadroomPending(); // a ramp step not yet sent
 
         // for special fade/blur
@@ -584,6 +586,7 @@ namespace Monitor {
             CHyprSignalListener presented;
             CHyprSignalListener commit;
             CHyprSignalListener commitResult;
+            CHyprSignalListener backlight;
         } m_listeners;
 
         int   m_supportsWideColor = 0;

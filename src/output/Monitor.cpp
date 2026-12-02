@@ -7,6 +7,7 @@
 #include "../macros.hpp"
 #include "SharedDefs.hpp"
 #include "../helpers/TransferFunction.hpp"
+#include "../helpers/Backlight.hpp"
 #include "../helpers/math/Math.hpp"
 #include "../protocols/ColorManagement.hpp"
 #include "../Compositor.hpp"
@@ -155,6 +156,7 @@ void CMonitor::onConnect(bool noRule) {
     });
     m_listeners.commitResult = m_output->events.commitResult.listen([this](const Aquamarine::IOutput::SCommitResult& result) { m_commitCoordinator->onCommitResult(result); });
     m_listeners.needsFrame   = m_output->events.needsFrame.listen([this] { scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_NEEDS_FRAME); });
+    m_listeners.backlight    = Backlight::panel()->m_events.changed.listen([this] { onBacklightChanged(); });
 
     m_listeners.presented = m_output->events.present.listen([this](const Aquamarine::IOutput::SPresentEvent& event) {
         timespec ts{};
@@ -3277,6 +3279,43 @@ void CMonitor::hdrHeadroomStep() {
         scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_ANIMATION);
 }
 
+// The PQ level the panel's peak shows at, the HDR description's maximum. appledrm puts SDR white (PQ at
+// sdr_max_luminance, as its hdr_sdr_white) at the backlight's B nits and, once MaxCLL is above it, lights the headroom
+// to the panel's peak, at most 16 B, so the ceiling is white · min(peak / B, 16): PQ 3093 at B 105 for the 1600-nit
+// panel, where an absolute 1600 leaves half the headroom unused (Chromium's target is this over the reference, 15.2 at
+// B 105, as macOS's potential headroom). White alone when the desktop's MaxCLL cannot rise above it; 0 off the
+// built-in panel: the description keeps its nits.
+float CMonitor::hdrCeiling() {
+    const float B = Backlight::panel()->nits();
+    if (!m_name.starts_with("eDP") || B <= 0 || !m_output->parsedEDID.hdrMetadata.has_value())
+        return 0;
+
+    const float WHITE = std::max(m_sdrMaxLuminance, 1);
+    const float PEAK  = m_output->parsedEDID.hdrMetadata->desiredContentMaxLuminance;
+    const float ASK   = maxCLL() > 0 ? maxCLL() : maxLuminance(HDR_MAX_LUMINANCE);
+    return ASK > WHITE ? WHITE * std::clamp(PEAK / B, 1.F, HDR_HEADROOM_MAX) : WHITE;
+}
+
+// a brightness change moves the ceiling: an HDR description is redone with it and its clients told
+void CMonitor::onBacklightChanged() {
+    const auto& NOW = m_imageDescription->value();
+    const auto  CEIL = sc<uint32_t>(std::round(hdrCeiling()));
+    if (CEIL == 0 || NOW.transferFunction != NColorManagement::CM_TRANSFER_FUNCTION_ST2084_PQ)
+        return;
+
+    auto desc                    = NOW;
+    desc.luminances.max          = CEIL;
+    desc.masteringLuminances.max = CEIL;
+    if (desc == NOW)
+        return;
+
+    m_imageDescription = CImageDescription::from(desc);
+    if (PROTO::colorManagement)
+        PROTO::colorManagement->onMonitorImageDescriptionChanged(m_self);
+    m_blurFBDirty = true;
+    g_pHyprRenderer->damageMonitor(m_self.lock());
+}
+
 uint16_t CMonitor::hdrHeadroomMaxCLL() {
     return sc<uint16_t>(std::round(std::min(m_hdrHeadroom.current * std::max(m_sdrMaxLuminance, 1), 65535.F)));
 }
@@ -3403,6 +3442,10 @@ NColorManagement::PImageDescription CMonitor::getHDRImageDescription(NCMType::eC
     const bool  edidPrimaries      = cmType == NCMType::CM_HDR_EDID;
     const auto  primaries =
         edidPrimaries && m_output->parsedEDID.chromaticityCoords.has_value() ? masteringPrimaries : NColorManagement::getPrimaries(NColorManagement::CM_PRIMARIES_BT2020);
+    const auto  CEIL                = sc<uint32_t>(std::round(hdrCeiling()));
+    auto        masteringLuminances = getMasteringLuminances();
+    if (CEIL > 0)
+        masteringLuminances.max = CEIL;
 
     return CImageDescription::from({
         .transferFunction    = NColorManagement::CM_TRANSFER_FUNCTION_ST2084_PQ,
@@ -3411,9 +3454,9 @@ NColorManagement::PImageDescription CMonitor::getHDRImageDescription(NCMType::eC
         .primaries           = primaries,
         .masteringPrimaries  = masteringPrimaries,
         .luminances          = {.min       = minLuminance() >= 0 ? minLuminance() : defaultHDR.getTFMinLuminance(),
-                                .max       = maxLuminance() > 0 ? sc<uint32_t>(maxLuminance()) : sc<uint32_t>(defaultHDR.getTFMaxLuminance()),
+                                .max       = CEIL > 0 ? CEIL : (maxLuminance() > 0 ? sc<uint32_t>(maxLuminance()) : sc<uint32_t>(defaultHDR.getTFMaxLuminance())),
                                 .reference = sc<uint32_t>(defaultHDR.getTFRefLuminance())},
-        .masteringLuminances = getMasteringLuminances(),
+        .masteringLuminances = masteringLuminances,
         .maxCLL              = maxCLL(),
         .maxFALL             = maxFALL(),
     });
