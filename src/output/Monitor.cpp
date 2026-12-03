@@ -3186,7 +3186,7 @@ void CMonitor::hdrHeadroomRequest(const SImageDescription& desc) {
 // that stays still keeps its headroom and content gone lets it go with the next frame
 void CMonitor::hdrHeadroomFrame() {
     m_hdrHeadroom.request = 0;
-    if (!hdrHeadroomApplies() || !inHDR()) {
+    if (!hdrHeadroomApplies() || (!inHDR() && !autoHDRWindows())) {
         m_hdrHeadroom = {};
         return;
     }
@@ -3212,7 +3212,33 @@ void CMonitor::hdrHeadroomFrame() {
         }
     }
 
+    // in SDR the request alone counts: it may take the output to HDR (wantsWindowsHDR()), where the ramp starts at 1
+    if (!inHDR()) {
+        const float REQUEST   = m_hdrHeadroom.request;
+        m_hdrHeadroom         = {};
+        m_hdrHeadroom.request = REQUEST;
+        return;
+    }
+
     hdrHeadroomStep();
+}
+
+bool CMonitor::autoHDRWindows() {
+    static const auto PAUTOHDR = CConfigValue<Config::INTEGER>("render:cm_auto_hdr");
+    static const auto PWINDOWS = CConfigValue<Config::BOOL>("render:cm_auto_hdr_windows");
+    return *PAUTOHDR && *PWINDOWS && hdrHeadroomApplies() && supportsHDR() && m_activeMonitorRule.m_iccFile.empty() && m_cmType != NCMType::CM_HDR &&
+        m_cmType != NCMType::CM_HDR_EDID;
+}
+
+bool CMonitor::wantsWindowsHDR() {
+    if (!autoHDRWindows())
+        return false;
+
+    return m_hdrHeadroom.request > HDR_REF_LUMINANCE || (inHDR() && (m_hdrHeadroom.current > 1.F || m_hdrHeadroom.target > 1.F));
+}
+
+NColorManagement::PImageDescription CMonitor::offeredImageDescription() {
+    return autoHDRWindows() ? getHDRImageDescription(getAutoHDRType()) : m_imageDescription;
 }
 
 bool CMonitor::hdrHeadroomPending() {
@@ -3356,7 +3382,9 @@ std::optional<NColorManagement::PImageDescription> CMonitor::getFSImageDescripti
 // the HDR description auto HDR would switch to, offered to the fullscreen surface so it can trigger the switch
 std::optional<NColorManagement::PImageDescription> CMonitor::getAutoHDRImageDescription(const SP<CWLSurfaceResource>& surface) {
     const auto FS_WINDOW = Fullscreen::controller()->getFullscreenWindow(m_self.lock());
-    if (!FS_WINDOW || FS_WINDOW->wlSurface()->resource() != surface || !prefersHDRFor(FS_WINDOW))
+    const bool FS        = FS_WINDOW && FS_WINDOW->wlSurface()->resource() == surface;
+    // any window under cm_auto_hdr_windows, the fullscreen one also under prefer_*; its no_auto_hdr rule refuses either
+    if (FS ? !prefersHDRFor(FS_WINDOW) && (!autoHDRWindows() || FS_WINDOW->m_ruleApplicator->noAutoHDR().valueOrDefault()) : !autoHDRWindows())
         return {};
 
     return getHDRImageDescription(getAutoHDRType());
