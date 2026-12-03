@@ -2420,6 +2420,9 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     }
 
     pMonitor->hdrHeadroomFrame();
+    // a window's HDR content came or went: switched before the frame is drawn, else its first one shows in the other mode
+    if (pMonitor->autoHDRWindows() && pMonitor->wantsWindowsHDR() != pMonitor->inAutoHDR())
+        handleFullscreenSettings(pMonitor);
     pMonitor->autoHDRFormat();
 
     if (*PDEBUGOVERLAY == 1)
@@ -2763,7 +2766,8 @@ void IHyprRenderer::handleFullscreenSettings(PHLMONITOR pMonitor) {
 
     const bool  configuredHDR = (pMonitor->m_cmType == NCMType::CM_HDR_EDID || pMonitor->m_cmType == NCMType::CM_HDR);
     const bool  canAutoHDR    = *PAUTOHDR && pMonitor->m_activeMonitorRule.m_iccFile.empty();
-    bool        wantHDR       = configuredHDR;
+    const bool  windowsHDR    = canAutoHDR && pMonitor->wantsWindowsHDR();
+    bool        wantHDR       = configuredHDR || windowsHDR;
 
     const auto  FULLSCREEN_WORKSPACE = pMonitor->getCurrentWorkspace();
     const auto  FULLSCREEN_WINDOW    = Fullscreen::controller()->getPresentedFullscreenModes(FULLSCREEN_WORKSPACE).internal == Fullscreen::FSMODE_FULLSCREEN ?
@@ -2785,7 +2789,7 @@ void IHyprRenderer::handleFullscreenSettings(PHLMONITOR pMonitor) {
             // we have a surface with image description
             if (SURF_HAS_CM) {
                 const bool surfaceIsHDR = SURF->m_colorManagement->isHDR();
-                wantHDR                 = configuredHDR || (canAutoHDR && surfaceIsHDR);
+                wantHDR                 = configuredHDR || windowsHDR || (canAutoHDR && surfaceIsHDR);
                 if (FULLSCREEN_WINDOW && FULLSCREEN_WINDOW->m_ruleApplicator->noAutoHDR().valueOrDefault())
                     wantHDR = configuredHDR;
                 if (SURF_HDR_PASSTHROUGH && !pMonitor->m_lastScanout.expired()) {
