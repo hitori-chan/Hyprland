@@ -235,6 +235,12 @@ namespace Monitor {
         void                onBacklightChanged(); // the brightness moved: the HDR description's ceiling with it
         bool                hdrHeadroomPending(); // a ramp step not yet sent
 
+        // render:cm_auto_hdr_windows: the output offers every window HDR, and takes it while one shows more than SDR white
+        // or its headroom is still on the way down
+        bool                                autoHDRWindows();
+        bool                                wantsWindowsHDR();
+        NColorManagement::PImageDescription offeredImageDescription(); // the output's, as clients see it
+
         // for special fade/blur
         PHLANIMVAR<float> m_specialFade;
         PHLANIMVAR<float> m_specialDim;
