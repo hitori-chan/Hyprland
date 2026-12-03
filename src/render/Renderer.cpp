@@ -2282,6 +2282,9 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     }
 
     pMonitor->hdrHeadroomFrame();
+    // a window's HDR content came or went: switched before the frame is drawn, else its first one shows in the other mode
+    if (pMonitor->autoHDRWindows() && pMonitor->wantsWindowsHDR() != pMonitor->inAutoHDR())
+        pMonitor->m_colorController->apply();
     pMonitor->autoHDRFormat();
 
     if (*PDEBUGOVERLAY == 1)
