@@ -697,6 +697,10 @@ std::vector<SP<IValue>> Values::getConfigValues() {
         MS<Bool>("render:send_content_type", "Report content type to allow monitor profile autoswitch", true),
         MS<Int>("render:cm_auto_hdr", "Auto-switch to hdr mode when fullscreen app is in hdr", 1,
                 {.min = 0, .max = 2, .map = OptionMap{{"disable", 0}, {"hdr", 1}, {"hdredid", 2}}}),
+        MS<Bool>("render:cm_auto_hdr_windows",
+                 "Auto HDR for any window, on the outputs cm_hdr_headroom applies to: clients are offered HDR while the output is in SDR, and it goes to HDR while content "
+                 "brighter than SDR white is shown. Read when a client connects",
+                 false),
         MS<Bool>("render:new_render_scheduling", "enable new render scheduling, which should improve FPS on underpowered devices.", false),
         MS<Bool>("render:async_commit", "Submit eligible output commits asynchronously.", false),
         MS<Int>("render:non_shader_cm", "Enable CM without shader.", 3, {.min = 0, .max = 3, .map = OptionMap{{"disable", 0}, {"always", 1}, {"ondemand", 2}, {"ignore", 3}}}),
