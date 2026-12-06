@@ -229,17 +229,17 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
     if (willBlur && !*PDEBUGPASS) {
         // save a copy for simplify's occlusion test before we mutate for damage expansion
         liveBlurRegion = blurRegion.copy();
-        Render::renderer()->expandBlurDamage(liveBlurRegion, 2.F);
+        Render::renderer()->expandBlurDamage(liveBlurRegion, pMonitor, 2.F);
 
         blurRegion.intersect(m_damage);
-        Render::renderer()->expandBlurDamage(blurRegion);
+        Render::renderer()->expandBlurDamage(blurRegion, pMonitor);
 
         ctx.m_data.finalDamage = blurRegion.copy().add(m_damage);
 
         // FIXME: why does this break on * 1.F ?
         // used to work when we expand all the damage... I think? Well, before pass.
         // moving a window over blur shows the edges being wonk.
-        Render::renderer()->expandBlurDamage(blurRegion, 1.5F);
+        Render::renderer()->expandBlurDamage(blurRegion, pMonitor, 1.5F);
 
         m_damage = blurRegion.copy().add(m_damage);
     } else

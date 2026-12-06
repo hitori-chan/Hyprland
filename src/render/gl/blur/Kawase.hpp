@@ -14,13 +14,13 @@ namespace Render::GL {
         eBlurType type() const noexcept override;
         bool      isAnimated(CRenderContext& ctx) const noexcept override;
         bool      requiresLiveBlur() const noexcept override;
-        void      expandDamage(CRegion& damage, float multiplier = 1.F) const override;
+        void      expandDamage(CRegion& damage, const PHLMONITORREF& monitor, float multiplier = 1.F) const override;
 
       protected:
         SP<CGLFramebuffer> blurGL(CRenderContext& ctx, SP<CGLFramebuffer> source, float strength, const CRegion& originalDamage, const SBlurContext& context) override;
 
       private:
-        float               damageRadius() const;
+        float               damageRadius(float scale) const;
 
         CHyprOpenGLImpl&    m_impl;
         UP<IGLBlurMaterial> m_material;

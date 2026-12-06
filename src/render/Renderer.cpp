@@ -1986,7 +1986,7 @@ void IHyprRenderer::beginBackdropScope(CRenderContext& ctx, SP<SBackdropScope> s
             bindFB(ctx, backdrop);
 
             CRegion copyDamage = scope->damage.copy();
-            expandBlurDamage(copyDamage);
+            expandBlurDamage(copyDamage, ctx.m_data.pMonitor);
             copyDamage.intersect(CBox{{}, ctx.m_data.pMonitor->m_transformedSize});
 
             ctx.m_data.damage             = copyDamage;

@@ -215,7 +215,7 @@ void CWaterBlurMaterial::addImpulse() {
     static auto PBLURSIZE   = CConfigValue<Config::INTEGER>("decoration:blur:size");
     static auto PBLURPASSES = CConfigValue<Config::INTEGER>("decoration:blur:passes");
 
-    const auto  reach      = *PWATERRADIUS + waterDamageRadius(*PBLURSIZE, *PBLURPASSES, *PWATERSTRENGTH);
+    const auto  reach      = *PWATERRADIUS + waterDamageRadius(std::ceil(*PBLURSIZE * monitor->m_scale), *PBLURPASSES, *PWATERSTRENGTH);
     monitor->m_blurFBDirty = true;
     monitor->addDamage(CBox{
         std::floor(localPosition.x - reach),
