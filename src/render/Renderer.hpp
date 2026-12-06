@@ -220,11 +220,11 @@ namespace Render {
         void                     beginBackdropScope(CRenderContext& ctx, SP<SBackdropScope> scope);
         void                     endBackdropScope(CRenderContext& ctx, SP<SBackdropScope> scope);
         virtual SP<IFramebuffer> blurFramebuffer(CRenderContext& ctx, SP<IFramebuffer> source, float strength, const CRegion& originalDamage,
-                                                 const Render::SBlurContext& context = {})       = 0;
-        virtual void             refreshBlurProvider()                                           = 0;
-        virtual void             expandBlurDamage(CRegion& damage, float multiplier = 1.F) const = 0;
-        virtual bool             blurProviderIsAnimated(CRenderContext& ctx) const               = 0;
-        virtual bool             blurProviderRequiresLiveBlur() const                            = 0;
+                                                 const Render::SBlurContext& context = {})                                     = 0;
+        virtual void             refreshBlurProvider()                                                                         = 0;
+        virtual void             expandBlurDamage(CRegion& damage, const PHLMONITORREF& monitor, float multiplier = 1.F) const = 0;
+        virtual bool             blurProviderIsAnimated(CRenderContext& ctx) const                                             = 0;
+        virtual bool             blurProviderRequiresLiveBlur() const                                                          = 0;
         void                     scheduleFrameForAnimatedBlur(CRenderContext& ctx, const CRegion& damage, bool usesPrecomputedBlur);
         void                     preBlurForCurrentMonitor(CRenderContext& ctx, const CRegion& fakeDamage);
 
