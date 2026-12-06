@@ -387,9 +387,9 @@ void CHyprGLRenderer::refreshBlurProvider() {
     m_blur = createBlurProvider(type, *g_pHyprOpenGL);
 }
 
-void CHyprGLRenderer::expandBlurDamage(CRegion& damage, float multiplier) const {
+void CHyprGLRenderer::expandBlurDamage(CRegion& damage, const PHLMONITORREF& monitor, float multiplier) const {
     RASSERT(m_blur, "Cannot expand blur damage without a blur provider");
-    m_blur->expandDamage(damage, multiplier);
+    m_blur->expandDamage(damage, monitor, multiplier);
 }
 
 bool CHyprGLRenderer::blurProviderIsAnimated(CRenderContext& ctx) const {

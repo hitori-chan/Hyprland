@@ -383,7 +383,7 @@ class CDMABUFTestRenderer : public Render::IHyprRenderer {
     void refreshBlurProvider() override {
         ;
     }
-    void expandBlurDamage(CRegion&, float) const override {
+    void expandBlurDamage(CRegion&, const PHLMONITORREF&, float) const override {
         ;
     }
     bool blurProviderIsAnimated(Render::CRenderContext&) const override {

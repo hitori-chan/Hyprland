@@ -59,15 +59,15 @@ float Render::GL::dualKawaseDamageRadius(int64_t size, int64_t passes) {
     return 2.F * std::max(size, sc<int64_t>(1)) * accumulatedScale;
 }
 
-void CDualKawaseBlurProvider::expandDamage(CRegion& damage, float multiplier) const {
-    damage.expand(damageRadius() * multiplier);
+void CDualKawaseBlurProvider::expandDamage(CRegion& damage, const PHLMONITORREF& monitor, float multiplier) const {
+    damage.expand(damageRadius(monitor ? monitor->m_scale : 1.F) * multiplier);
 }
 
-float CDualKawaseBlurProvider::damageRadius() const {
+float CDualKawaseBlurProvider::damageRadius(float scale) const {
     static auto PBLURSIZE   = CConfigValue<Config::INTEGER>("decoration:blur:size");
     static auto PBLURPASSES = CConfigValue<Config::INTEGER>("decoration:blur:passes");
 
-    return dualKawaseDamageRadius(m_material->blurSizeForDamage(*PBLURSIZE), *PBLURPASSES) + m_material->sampleRadius();
+    return dualKawaseDamageRadius(m_material->blurSizeForDamage(*PBLURSIZE), *PBLURPASSES) * scale + m_material->sampleRadius();
 }
 
 SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFramebuffer> source, float strength, const CRegion& originalDamage, const SBlurContext& context) {
@@ -100,7 +100,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     m_material->prepareForFrame(ctx, materialContext);
 
     CRegion workingDamage{outputDamage};
-    expandDamage(workingDamage);
+    expandDamage(workingDamage, m_renderData.pMonitor);
 
     const auto MATERIAL_REQUIREMENTS   = m_material->requirements();
     const bool REQUIRES_PREPARED_INPUT = MATERIAL_REQUIREMENTS.preparedInput;
@@ -175,7 +175,8 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
         currentTex->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 
         shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
-        shader->setUniformFloat(SHADER_RADIUS, *PBLURSIZE * strength);
+        // the size is in logical pixels: the same blur at every scale
+        shader->setUniformFloat(SHADER_RADIUS, *PBLURSIZE * m_renderData.pMonitor->m_scale * strength);
         if (frag == SH_FRAG_BLUR1) {
             shader->setUniformFloat2(SHADER_HALFPIXEL, 0.5f / (m_renderData.pMonitor->m_transformedSize.x / 2.f), 0.5f / (m_renderData.pMonitor->m_transformedSize.y / 2.f));
             shader->setUniformInt(SHADER_PASSES, BLUR_PASSES);
