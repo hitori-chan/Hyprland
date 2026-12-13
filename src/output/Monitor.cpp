@@ -3507,8 +3507,8 @@ NColorManagement::PImageDescription CMonitor::getHDRImageDescription(NCMType::eC
 uint32_t CMonitor::getPreferredReadFormat() {
     static const auto PFORCE8BIT = CConfigValue<Config::BOOL>("misc:screencopy_force_8b");
 
-    // captures are rendered, not copied from the scanned out client buffer, so read in the monitor's own format
-    auto monFmt = m_directScanoutIsActive && m_prevDrmFormat != DRM_FORMAT_INVALID ? m_prevDrmFormat : m_output->state->state().drmFormat;
+    // captures are rendered, not copied from the client's buffer on the primary plane (a direct scan-out, an underlay), so read in the monitor's own format
+    auto monFmt = (m_directScanoutIsActive || m_underlay.entered) && m_prevDrmFormat != DRM_FORMAT_INVALID ? m_prevDrmFormat : m_output->state->state().drmFormat;
 
     if (*PFORCE8BIT)
         if (monFmt == DRM_FORMAT_BGRA1010102 || monFmt == DRM_FORMAT_ARGB2101010 || monFmt == DRM_FORMAT_XRGB2101010 || monFmt == DRM_FORMAT_BGRX1010102 ||
