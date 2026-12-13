@@ -3548,7 +3548,9 @@ NColorManagement::PImageDescription CMonitor::getHDRImageDescription(NCMType::eC
 uint32_t CMonitor::getPreferredReadFormat() {
     static const auto PFORCE8BIT = CConfigValue<Config::BOOL>("misc:screencopy_force_8b");
 
-    auto              monFmt = m_output->state->state().drmFormat;
+    // a client's buffer on the primary plane (a direct scan-out, an underlay) set the output's format to its own (NV12
+    // for a video): a capture reads the composite, which its frames bring back, so the composite's format
+    auto              monFmt = !m_lastScanout.expired() || m_underlay.entered ? m_prevDrmFormat : m_output->state->state().drmFormat;
 
     if (*PFORCE8BIT)
         if (monFmt == DRM_FORMAT_BGRA1010102 || monFmt == DRM_FORMAT_ARGB2101010 || monFmt == DRM_FORMAT_XRGB2101010 || monFmt == DRM_FORMAT_BGRX1010102 ||
