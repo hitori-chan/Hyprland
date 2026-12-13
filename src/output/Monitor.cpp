@@ -683,6 +683,10 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
 
     // a modeset would state the overlay again at the old mode: back to the primary alone first
     leaveUnderlay();
+    // and a direct scan-out left too: its format, the client's (NV12 for a video), is neither the modeset's to start
+    // from nor the composite's to come back to, which the modeset would save as such
+    if (!m_lastScanout.expired())
+        handleDSleave();
 
     if (m_forceSize.has_value())
         m_activeMonitorRule.m_resolution = m_forceSize.value();
