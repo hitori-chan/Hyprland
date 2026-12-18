@@ -164,60 +164,67 @@ enum eShaderUniform : uint8_t {
     SHADER_LAST,
 };
 
-class CShader {
-  public:
-    CShader();
-    ~CShader();
+namespace Render::GL {
+    class CShader {
+      public:
+        CShader();
+        ~CShader();
 
-    bool   createProgram(const std::string& vert, const std::string& frag, bool dynamic = false, bool silent = false);
-    void   setUniformInt(eShaderUniform location, GLint v0);
-    void   setUniformFloat(eShaderUniform location, GLfloat v0);
-    void   setUniformFloat2(eShaderUniform location, GLfloat v0, GLfloat v1);
-    void   setUniformFloat3(eShaderUniform location, GLfloat v0, GLfloat v1, GLfloat v2);
-    void   setUniformFloat4(eShaderUniform location, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3);
-    void   setUniformMatrix3fv(eShaderUniform location, GLsizei count, GLboolean transpose, std::array<GLfloat, 9> value);
-    void   setUniformMatrix4x2fv(eShaderUniform location, GLsizei count, GLboolean transpose, std::array<GLfloat, 8> value);
-    void   setUniform1fv(eShaderUniform location, GLsizei count, const std::vector<float>& value);
-    void   setUniform2fv(eShaderUniform location, GLsizei count, const std::vector<float>& value);
-    void   setUniform4fv(eShaderUniform location, GLsizei count, const std::vector<float>& value);
-    void   destroy();
-    GLuint program() const;
-    GLint  getUniformLocation(eShaderUniform location) const;
-    int    getInitialTime() const;
-    void   setInitialTime(int time);
+        bool   createProgram(const std::string& vert, const std::string& frag, bool dynamic = false, bool silent = false);
+        void   setUniformInt(eShaderUniform location, GLint v0);
+        void   setUniformFloat(eShaderUniform location, GLfloat v0);
+        void   setUniformFloat2(eShaderUniform location, GLfloat v0, GLfloat v1);
+        void   setUniformFloat3(eShaderUniform location, GLfloat v0, GLfloat v1, GLfloat v2);
+        void   setUniformFloat4(eShaderUniform location, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3);
+        void   setUniformMatrix3fv(eShaderUniform location, GLsizei count, GLboolean transpose, std::array<GLfloat, 9> value);
+        void   setUniformMatrix4x2fv(eShaderUniform location, GLsizei count, GLboolean transpose, std::array<GLfloat, 8> value);
+        void   setUniform1fv(eShaderUniform location, GLsizei count, const std::vector<float>& value);
+        void   setUniform2fv(eShaderUniform location, GLsizei count, const std::vector<float>& value);
+        void   setUniform4fv(eShaderUniform location, GLsizei count, const std::vector<float>& value);
+        void   destroy();
+        GLuint program() const;
+        GLint  getUniformLocation(eShaderUniform location) const;
+        int    getInitialTime() const;
+        void   setInitialTime(int time);
 
-  private:
-    GLuint                         m_program     = 0;
-    float                          m_initialTime = 0;
-    std::array<GLint, SHADER_LAST> m_uniformLocations;
+      private:
+        GLuint                         m_program     = 0;
+        float                          m_initialTime = 0;
+        std::array<GLint, SHADER_LAST> m_uniformLocations;
 
-    struct SUniformMatrix3Data {
-        GLsizei                count     = 0;
-        GLboolean              transpose = false;
-        std::array<GLfloat, 9> value     = {};
+        struct SUniformMatrix3Data {
+            GLsizei                count     = 0;
+            GLboolean              transpose = false;
+            std::array<GLfloat, 9> value     = {};
+        };
+
+        struct SUniformMatrix4Data {
+            GLsizei                count     = 0;
+            GLboolean              transpose = false;
+            std::array<GLfloat, 8> value     = {};
+        };
+
+        struct SUniformVData {
+            GLsizei            count = 0;
+            std::vector<float> value;
+        };
+
+        //
+        std::array<std::variant<std::monostate, GLint, GLfloat, std::array<GLfloat, 2>, std::array<GLfloat, 3>, std::array<GLfloat, 4>, SUniformMatrix3Data, SUniformMatrix4Data,
+                                SUniformVData>,
+                   SHADER_LAST>
+            uniformStatus;
+        //
+
+        void   logShaderError(const GLuint&, bool program = false, bool silent = false);
+        GLuint compileShader(const GLuint&, std::string, bool dynamic = false, bool silent = false);
+        void   getUniformLocations();
+        void   createVao();
+        void   setUniformfv(eShaderUniform location, GLsizei count, const std::vector<float>& value, GLsizei vec_size);
     };
+}
 
-    struct SUniformMatrix4Data {
-        GLsizei                count     = 0;
-        GLboolean              transpose = false;
-        std::array<GLfloat, 8> value     = {};
-    };
-
-    struct SUniformVData {
-        GLsizei            count = 0;
-        std::vector<float> value;
-    };
-
-    //
-    std::array<std::variant<std::monostate, GLint, GLfloat, std::array<GLfloat, 2>, std::array<GLfloat, 3>, std::array<GLfloat, 4>, SUniformMatrix3Data, SUniformMatrix4Data,
-                            SUniformVData>,
-               SHADER_LAST>
-        uniformStatus;
-    //
-
-    void   logShaderError(const GLuint&, bool program = false, bool silent = false);
-    GLuint compileShader(const GLuint&, std::string, bool dynamic = false, bool silent = false);
-    void   getUniformLocations();
-    void   createVao();
-    void   setUniformfv(eShaderUniform location, GLsizei count, const std::vector<float>& value, GLsizei vec_size);
-};
+// hyprtoolkit, which Hyprland links, has a global CShader of its own. Hyprland exports its symbols for plugins, so the
+// toolkit's calls to its own CShader::destroy() and ~CShader() bound to ours: at exit its renderer destroyed its shader
+// with our code (an abort or a segfault in CCompositor::cleanup).
+using CShader = Render::GL::CShader;
