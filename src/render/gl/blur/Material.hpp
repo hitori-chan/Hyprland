@@ -3,9 +3,8 @@
 #include "../../ShaderLoader.hpp"
 #include "../../blur/Provider.hpp"
 
-class CShader;
-
 namespace Render::GL {
+    class CShader;
     class CHyprOpenGLImpl;
 
     struct SBlurMaterialRequirements {
