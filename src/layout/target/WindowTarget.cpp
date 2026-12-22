@@ -44,10 +44,13 @@ eTargetType CWindowTarget::type() {
 }
 
 void CWindowTarget::setPositionGlobal(const STargetBox& box, uint8_t flags) {
+    const CBox EXACT = box.logicalBox; // box may be m_box, which is rounded next
+
     ITarget::setPositionGlobal(box, flags);
 
+    // an override-redirect window's box is the X server's, whole pixels there: rounded to logical ones, a menu at 1.5 grew one
     if (m_floating)
-        m_box.logicalBox = onPixelGrid(m_box.logicalBox);
+        m_box.logicalBox = m_window && m_window->backend().geometry().positionAuthoritative ? EXACT : onPixelGrid(m_box.logicalBox);
 
     updatePos(flags);
 }
