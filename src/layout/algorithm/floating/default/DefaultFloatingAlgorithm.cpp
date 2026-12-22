@@ -24,6 +24,18 @@ void CDefaultFloatingAlgorithm::newTarget(SP<ITarget> target) {
 
     CBox       windowGeometry;
 
+    // An override-redirect window (an X11 menu, a tooltip) places itself, and its clicks land where the X server has it:
+    // the box its client set stands, whatever the placement rules say.
+    if (const auto WINDOW = target->window(); WINDOW && DESIRED_GEOM && DESIRED_GEOM->pos) {
+        if (const auto CLIENT = WINDOW->backend().geometry(); CLIENT.positionAuthoritative) {
+            target->setPositionGlobal(CLIENT.box, TARGET_UPDATE_NO_CLIENT_CONFIGURE);
+            WINDOW->finishAnimation();
+            WINDOW->acknowledgeClientGeometry(CLIENT.box);
+            updateTarget(target);
+            return;
+        }
+    }
+
     if (!DESIRED_GEOM) {
         switch (DESIRED_GEOM.error()) {
             case GEOMETRY_INVALID_DESIRED: {
