@@ -89,6 +89,9 @@ COutputCommitCoordinator::eSubmitResult COutputCommitCoordinator::submit(SFrame&
         return SUBMIT_FAILED;
     }
 
+    // a flip follows: its presentation releases what the skipped frame's refresh would have, once
+    m_monitor->m_skippedFrame.composed = false;
+
     const auto CAPS = m_monitor->m_output->commitCapabilities();
 
     LOG(Log::TRACE, "COutputCommitCoordinator: submit() with caps={}", m_monitor->m_name, sc<uint32_t>(CAPS));

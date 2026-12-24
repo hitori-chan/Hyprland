@@ -692,6 +692,10 @@ bool CMonitor::commitUnderlay(std::optional<CDamageRing::CTransaction> damage) {
     return true;
 }
 
+static Time::steady_dur refreshPeriod(float hz) {
+    return std::chrono::duration_cast<Time::steady_dur>(std::chrono::duration<double>(1.0 / std::max(sc<double>(hz), 1.0)));
+}
+
 // a frame that flips nothing (a skipped underlay frame, or a direct scan-out of the buffer already on the plane) has no
 // presentation to pace the clients: answered at once, Firefox commits its next frame request at once (about 5,500
 // skipped underlay frames a second, build 4; 5,000 round trips a second on a scanned-out 30 fps video). What a flip
@@ -700,9 +704,8 @@ void CMonitor::scheduleSkippedFrameEvents() {
     if (m_skippedFrame.timer && m_skippedFrame.timer->armed())
         return;
 
-    const auto PERIOD = std::chrono::duration_cast<Time::steady_dur>(std::chrono::duration<double>(1.0 / std::max(sc<double>(m_refreshRate), 1.0)));
-    const auto NOW    = Time::steadyNow();
-    const auto DUE    = m_skippedFrame.last + PERIOD;
+    const auto NOW = Time::steadyNow();
+    const auto DUE = m_skippedFrame.last + refreshPeriod(m_refreshRate);
 
     if (!m_skippedFrame.timer) {
         m_skippedFrame.timer = makeShared<EventLoop::CEventLoopTimer>(
@@ -715,12 +718,18 @@ void CMonitor::scheduleSkippedFrameEvents() {
         EventLoop::mgr()->addTimer(m_skippedFrame.timer);
     }
 
+    // after an idle the refresh is long past and the answer goes at once: the first two of a burst may then fall within
+    // one refresh, and the client draws one frame more than the panel shows
     m_skippedFrame.timer->updateTimeout(DUE > NOW ? DUE - NOW : Time::steady_dur{0});
 }
 
 void CMonitor::sendSkippedFrameEvents() {
-    const auto NOW      = Time::steadyNow();
-    m_skippedFrame.last = NOW;
+    const auto NOW    = Time::steadyNow();
+    const auto PERIOD = refreshPeriod(m_refreshRate);
+    const auto DUE    = m_skippedFrame.last + PERIOD;
+
+    // on the refresh's grid: the timer's delay does not add up from one to the next. Not yet due: a flip came since
+    m_skippedFrame.last = NOW >= DUE && NOW - DUE < PERIOD ? DUE : NOW;
 
     // a direct scan-out's: the surface's frame events and feedback, as attemptDirectScanout() answered them at once
     if (const auto SCANOUT = m_skippedFrame.scanout.lock(); SCANOUT) {
@@ -737,15 +746,22 @@ void CMonitor::sendSkippedFrameEvents() {
         if (PVIDEO && m_underlay.entered)
             presentScanout(PVIDEO, NOW, false);
 
-        if (m_activeWorkspace)
-            Render::renderer()->sendFrameEventsToWorkspace(m_self.lock(), m_activeWorkspace, NOW);
-        if (m_activeSpecialWorkspace)
-            Render::renderer()->sendFrameEventsToWorkspace(m_self.lock(), m_activeSpecialWorkspace, NOW);
+        sendFrameEvents(NOW);
     }
 
     m_skippedFrame.underlay = false;
     m_skippedFrame.scanout.reset();
     m_skippedFrame.scanoutMain.reset();
+
+    if (!std::exchange(m_skippedFrame.composed, false))
+        return;
+
+    // a composed one's: what a presentation releases (FIFO barriers, timed commits, max_fps's grid), then the frame asked
+    // for since
+    m_events.presented.emit(m_skippedFrame.last);
+
+    if (m_output && m_output->needsFrame)
+        scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_NEEDS_FRAME);
 }
 
 void CMonitor::leaveUnderlay() {

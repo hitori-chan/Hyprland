@@ -2,6 +2,7 @@
 
 #include <hyprutils/memory/Casts.hpp>
 
+#include <algorithm>
 #include <utility>
 
 using namespace Monitor;
@@ -133,4 +134,8 @@ CRegion CDamageRing::getBufferDamageFor(const CRegion& current, int age) {
 
 bool CDamageRing::hasChanged() {
     return !m_current.empty();
+}
+
+bool CDamageRing::settled() {
+    return m_current.empty() && std::ranges::all_of(m_previous, [](const auto& damage) { return damage.empty(); });
 }

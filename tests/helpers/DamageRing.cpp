@@ -463,3 +463,41 @@ TEST(DamageRing, transactionMoveTransfersFinalization) {
     EXPECT_TRUE(ring.getBufferDamage(2).containsPoint({15, 15}));
     EXPECT_FALSE(ring.hasChanged());
 }
+
+// --- settled ---
+
+TEST(DamageRing, settledOnlyOnceEveryBufferIsUpToDate) {
+    CDamageRing ring;
+    ring.setSize({100, 100});
+    EXPECT_FALSE(ring.settled());
+
+    // the damage goes to the past: older buffers still lack it
+    for (int i = 0; i < DAMAGE_RING_PREVIOUS_LEN; ++i) {
+        ring.rotate();
+        EXPECT_FALSE(ring.hasChanged());
+        EXPECT_FALSE(ring.settled());
+    }
+
+    ring.rotate();
+    EXPECT_TRUE(ring.settled());
+
+    for (int age = 1; age <= DAMAGE_RING_PREVIOUS_LEN + 1; ++age) {
+        EXPECT_TRUE(ring.getBufferDamage(age).empty());
+    }
+
+    ring.damage(CBox{10, 10, 10, 10});
+    EXPECT_FALSE(ring.settled());
+}
+
+TEST(DamageRing, settledNotDuringADamagedTransaction) {
+    CDamageRing ring;
+    ring.setSize({100, 100});
+    for (int i = 0; i <= DAMAGE_RING_PREVIOUS_LEN; ++i) {
+        ring.rotate();
+    }
+
+    ring.damage(CBox{10, 10, 10, 10});
+    ring.beginTransaction().commit();
+    EXPECT_FALSE(ring.hasChanged());
+    EXPECT_FALSE(ring.settled());
+}

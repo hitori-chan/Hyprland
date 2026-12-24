@@ -192,6 +192,7 @@ namespace Monitor {
             bool                           underlay = false; // an underlay frame: the clients' frame events and the video's feedback
             WP<CWLSurfaceResource>         scanout;          // a direct scan-out's surface: its frame events and feedback
             WP<CWLSurfaceResource>         scanoutMain;      // and, under a scanned-out video, its window's main surface's frame events
+            bool                           composed = false; // a composed frame, answered already: until its refresh no other is, as with a flip pending
         } m_skippedFrame;
 
         // underlay frames since the start: the overlay rendered, or the primary flipped alone (the video's damage only)
@@ -202,10 +203,11 @@ namespace Monitor {
         } m_underlayFrames;
 
         // composited frames since the start: drawn straight into the output's buffer (render:direct_composite), or into
-        // the work buffer and copied
+        // the work buffer and copied; or skipped, with no damage and nothing to commit (no flip)
         struct {
-            uint64_t direct = 0;
-            uint64_t copied = 0;
+            uint64_t direct  = 0;
+            uint64_t copied  = 0;
+            uint64_t skipped = 0;
         } m_compositeFrames;
 
         // render:cm_hdr_headroom: in HDR the metadata's MaxCLL follows the HDR content shown: SDR white with none, so a
@@ -402,6 +404,9 @@ namespace Monitor {
         void     presentScanout(SP<CWLSurfaceResource> surface, const Time::steady_tp& when, bool hides); // the answers to a surface on a plane
         void     scheduleSkippedFrameEvents(); // a frame that flipped nothing (m_skippedFrame says whose): its answers at the refresh
         void     sendSkippedFrameEvents();
+        bool     canSkipFrame(); // a composed frame would commit the picture already on the screen, and nothing else
+        void     skipFrame();
+        void     sendFrameEvents(const Time::steady_tp& now);
         bool     isMultiGPU();
         void     setCTM(const Mat3x3& ctm);
         void     onCursorMovedOnMonitor();

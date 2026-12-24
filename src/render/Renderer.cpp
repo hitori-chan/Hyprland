@@ -2407,6 +2407,13 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
         return;
     }
 
+    // no damage at any buffer age: nothing below would draw
+    const bool DRAWS_UNDAMAGED = *PDAMAGETRACKINGMODE != DAMAGE_TRACKING_FULL || *PDAMAGEBLINK || damageBlinkCleanup > 0 || *PSOLDAMAGE || !*PVFR;
+    if (commit && !renderOptions.underlay && !DRAWS_UNDAMAGED && pMonitor->canSkipFrame()) {
+        pMonitor->skipFrame();
+        return;
+    }
+
     CRegion                                           damage, finalDamage;
     std::optional<Monitor::CDamageRing::CTransaction> damageTransaction;
     if (!beginRender(pMonitor, damage, RENDER_MODE_NORMAL, {}, nullptr, false, renderOptions, &damageTransaction)) {

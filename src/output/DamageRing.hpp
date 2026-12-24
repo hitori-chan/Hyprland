@@ -39,6 +39,7 @@ namespace Monitor {
         void         rotate();
         CRegion      getBufferDamage(int age);
         bool         hasChanged();
+        bool         settled(); // no damage now nor in any buffer's past: at every age there is nothing to draw
 
       private:
         void                                          rotateDamage(const CRegion& damage);

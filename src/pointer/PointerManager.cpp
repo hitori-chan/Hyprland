@@ -748,6 +748,11 @@ SP<Aquamarine::IBuffer> CPointerManager::renderHWCursorBuffer(SP<CPointerManager
     return buf;
 }
 
+void CPointerManager::sendCursorFrameEvents(const Time::steady_tp& now) {
+    if (m_currentCursorImage.surface)
+        m_currentCursorImage.surface->resource()->frame(now);
+}
+
 void CPointerManager::renderSoftwareCursorsFor(Render::CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& now, CRegion& damage, std::optional<Vector2D> overridePos,
                                                bool screencopy, bool forceRender) {
     if (!hasCursor())
@@ -756,8 +761,8 @@ void CPointerManager::renderSoftwareCursorsFor(Render::CRenderContext& ctx, PHLM
     auto state = stateFor(pMonitor);
 
     if (!state->hardwareFailed && state->softwareLocks == 0 && !screencopy) {
-        if (m_currentCursorImage.surface && !ctx.m_blockSurfaceFeedback)
-            m_currentCursorImage.surface->resource()->frame(now);
+        if (!ctx.m_blockSurfaceFeedback)
+            sendCursorFrameEvents(now);
         return;
     }
 
@@ -795,8 +800,8 @@ void CPointerManager::renderSoftwareCursorsFor(Render::CRenderContext& ctx, PHLM
         state->swRenderedBox = logicalBox;
     }
 
-    if (m_currentCursorImage.surface && !ctx.m_blockSurfaceFeedback)
-        m_currentCursorImage.surface->resource()->frame(now);
+    if (!ctx.m_blockSurfaceFeedback)
+        sendCursorFrameEvents(now);
 }
 
 Vector2D CPointerManager::getCursorPosForMonitor(PHLMONITOR pMonitor) {

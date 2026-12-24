@@ -168,9 +168,12 @@ void CMonitor::onConnect(bool noRule) {
 
         PROTO::presentation->onPresented(m_self.lock(), ts, event.refresh, event.seq, flags, event.commitID, event.presented);
 
-        // a frame that flips nothing answers a refresh after the last presentation
-        if (event.presented)
-            m_skippedFrame.last = Time::fromTimespec(&ts);
+        // a frame that flips nothing answers a refresh after the last presentation. This one releases what a skipped
+        // composed frame's refresh would have, also where its commit did not come through the coordinator (DPMS, a mode)
+        if (event.presented) {
+            m_skippedFrame.last     = Time::fromTimespec(&ts);
+            m_skippedFrame.composed = false;
+        }
 
         m_commitCoordinator->onPresented(event.commitID, event.presented);
 
@@ -2289,6 +2292,56 @@ bool CMonitor::attemptDirectScanout() {
     });
 
     return true;
+}
+
+void CMonitor::sendFrameEvents(const Time::steady_tp& now) {
+    if (m_activeWorkspace)
+        Render::renderer()->sendFrameEventsToWorkspace(m_self.lock(), m_activeWorkspace, now);
+    if (m_activeSpecialWorkspace)
+        Render::renderer()->sendFrameEventsToWorkspace(m_self.lock(), m_activeSpecialWorkspace, now);
+}
+
+bool CMonitor::canSkipFrame() {
+    if (!m_damage.settled() || m_forceFullFrames > 0 || m_tearingState.activelyTearing || m_pendingDpmsAnimation || hdrHeadroomPending() || autoHDRFormatPending())
+        return false;
+
+    // a mirror and a monitor's screen copy read a copy of the picture that a frame makes: one gone out of date while no one
+    // read it is made anew by this frame, with damage the ring knows nothing of
+    if (needsACopyFB()) {
+        const auto RESOURCES = currentResources();
+        if (!RESOURCES || !RESOURCES->pendingMirrorFBDamage().empty())
+            return false;
+    }
+
+    // a colour change is staged here, the cursor's and every other as they are made
+    m_colorController->apply();
+
+    // what marks nothing as committed waits for the next real commit: a content type that changes without damage, and a
+    // screen copy's copy_with_damage after its first frame, which asks for just that
+    return !m_output->state->state().committed;
+}
+
+// a client asked for a frame event and damaged nothing. A commit would answer it with a flip to the same picture, and a
+// panel that rests between flips would refresh for it. The answer goes out as that commit's would, at once, and the next
+// a refresh later
+void CMonitor::skipFrame() {
+    // needsFrame stays set: sendSkippedFrameEvents() schedules the frame
+    if (m_skippedFrame.composed)
+        return;
+
+    m_compositeFrames.skipped++;
+    m_output->needsFrame    = false;
+    m_pendingFrame          = false;
+    m_skippedFrame.composed = true;
+
+    if (!isMirror()) {
+        const auto NOW = Time::steadyNow();
+        sendFrameEvents(NOW);
+        if (Pointer::Cursor::visibility()->shouldRender())
+            Pointer::mgr()->sendCursorFrameEvents(NOW);
+    }
+
+    scheduleSkippedFrameEvents();
 }
 
 void CMonitor::handleDSleave() {
