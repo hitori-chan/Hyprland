@@ -1991,9 +1991,10 @@ uint16_t CMonitor::isDSBlocked(bool full) {
     }
 
     const bool VIDEO     = !PSOLITARY;
-    const auto PLACEMENT = VIDEO ? videoPlacement(PCANDIDATE, PSURFACE) : std::optional{Aquamarine::COutputState::SBufferPlacement{}};
+    const auto PLACEMENT = VIDEO ? videoPlacement(PCANDIDATE, PSURFACE) : solitaryPlacement(PCANDIDATE, PSURFACE);
+    const bool PLACED    = VIDEO || (PLACEMENT && *PLACEMENT != Aquamarine::COutputState::SBufferPlacement{});
 
-    if (!PLACEMENT || (!VIDEO && (PSURFACE->m_current.bufferSize != m_pixelSize || PSURFACE->m_current.transform != m_transform))) {
+    if (!PLACEMENT) {
         reasons |= DS_BLOCK_TRANSFORM;
         if (!full)
             return reasons;
@@ -2001,7 +2002,7 @@ uint16_t CMonitor::isDSBlocked(bool full) {
 
     // we can't scanout shm buffers, nor place a buffer the mgpu blit copies
     const auto params = PSURFACE->m_current.buffer->dmabuf();
-    if (!params.success || !PSURFACE->m_current.texture->isDMA() /* dmabuf */ || (VIDEO && isMultiGPU())) {
+    if (!params.success || !PSURFACE->m_current.texture->isDMA() /* dmabuf */ || (PLACED && isMultiGPU())) {
         reasons |= DS_BLOCK_DMA;
         if (!full)
             return reasons;
@@ -2044,6 +2045,22 @@ uint16_t CMonitor::isDSBlocked(bool full) {
     }
 
     return reasons;
+}
+
+std::optional<Aquamarine::COutputState::SBufferPlacement> CMonitor::solitaryPlacement(PHLWINDOW window, SP<CWLSurfaceResource> surface) {
+    // a buffer in the output's own pixels needs none
+    if (surface->m_current.bufferSize == m_pixelSize && surface->m_current.transform == m_transform)
+        return Aquamarine::COutputState::SBufferPlacement{};
+
+    static auto PXWLUSENN = CConfigValue<Config::BOOL>("xwayland:use_nearest_neighbor");
+
+    // another size, as a game's below the output's: the plane scales it if the window is the whole output. Its filter is
+    // not nearest neighbor
+    const auto BOX = window->wlSurface()->getSurfaceBoxGlobal();
+    if (!BOX || *BOX != CBox{m_position, m_size} || (window->backend().isX11() && *PXWLUSENN) || window->m_ruleApplicator->nearestNeighbor().valueOrDefault())
+        return std::nullopt;
+
+    return placementAt(surface, *BOX);
 }
 
 std::optional<Aquamarine::COutputState::SBufferPlacement> CMonitor::videoPlacement(PHLWINDOW window, SP<CWLSurfaceResource> video) {
@@ -2764,7 +2781,7 @@ bool CMonitor::attemptDirectScanout() {
     const auto PCANDIDATE = m_solitaryClient.lock();
     const auto PSOLITARY  = PCANDIDATE->getSolitaryResource();
     const auto PSURFACE   = PSOLITARY ? PSOLITARY : PCANDIDATE->getVideoResource();
-    const auto PLACEMENT  = PSOLITARY ? Aquamarine::COutputState::SBufferPlacement{} : videoPlacement(PCANDIDATE, PSURFACE).value_or(Aquamarine::COutputState::SBufferPlacement{});
+    const auto PLACEMENT  = (PSOLITARY ? solitaryPlacement(PCANDIDATE, PSURFACE) : videoPlacement(PCANDIDATE, PSURFACE)).value_or(Aquamarine::COutputState::SBufferPlacement{});
     auto       PBUFFER    = PSURFACE->m_current.buffer.m_buffer;
 
     // #TODO this entire bit needs figuring out, vrr goes down the drain without it

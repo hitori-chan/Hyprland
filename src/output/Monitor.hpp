@@ -548,6 +548,8 @@ namespace Monitor {
         SScanoutFailure m_dsFailedOn;
         SScanoutFailure m_underlayFailedOn;
 
+        // a solitary surface, scanned out on the primary plane: scaled to the output if its buffer has another size
+        std::optional<Aquamarine::COutputState::SBufferPlacement> solitaryPlacement(PHLWINDOW window, SP<CWLSurfaceResource> surface);
         // a video subsurface over a black fullscreen main surface, scanned out on the primary plane
         std::optional<Aquamarine::COutputState::SBufferPlacement> videoPlacement(PHLWINDOW window, SP<CWLSurfaceResource> video);
         bool                                                      videoBlockedByCM(SP<CWLSurfaceResource> video, const Aquamarine::COutputState::SBufferPlacement& placement);
