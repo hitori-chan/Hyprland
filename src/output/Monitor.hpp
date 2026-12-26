@@ -169,7 +169,8 @@ namespace Monitor {
         struct {
             WP<CWLSurfaceResource>                     surface;      // the video, or the window's content
             PHLWINDOWREF                               window;       // its window
-            bool                                       video = true; // a fullscreen window's video, not a window's content
+            bool                                       video    = true;  // a fullscreen window's video, not a window's content
+            bool                                       windowed = false; // in a window among others, not fullscreen alone
             Math::SCornerRadii                         round;        // the hole's corners, in output pixels, as the surface's
             float                                      roundingPower = 2.F;
             CBox                                       shape;                         // a window's video at its window's corners: the window's box, in output pixels
@@ -550,6 +551,8 @@ namespace Monitor {
             uint32_t                                   format   = DRM_FORMAT_INVALID;
             uint64_t                                   modifier = DRM_FORMAT_MOD_INVALID;
             Aquamarine::COutputState::SBufferPlacement placement;
+            Time::steady_tp                            at;               // an underlay's: when it failed
+            bool                                       windowed = false; // an underlay's in a window, not a fullscreen one's
         };
         SScanoutFailure m_dsFailedOn;
         SScanoutFailure m_underlayFailedOn;

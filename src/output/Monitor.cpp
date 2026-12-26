@@ -1830,8 +1830,10 @@ void CMonitor::recheckSolitary() {
     // a failed direct-scanout or underlay test is tried again once solitary rendering ends
     const auto PWORKSPACE = m_activeWorkspace;
     if (!PWORKSPACE || isSolitaryBlocked()) {
-        m_dsFailedOn       = {};
-        m_underlayFailedOn = {};
+        m_dsFailedOn = {};
+        // a windowed underlay's has nothing to do with solitary rendering, which is off all along under it
+        if (!m_underlayFailedOn.windowed)
+            m_underlayFailedOn = {};
         return;
     }
 
