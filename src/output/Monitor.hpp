@@ -383,7 +383,18 @@ namespace Monitor {
         bool         attemptDirectScanout();
         void         handleDSleave();
         bool         canAttemptDirectScanoutFast() const;
-        uint16_t     isUnderlayBlocked(bool full = false);
+        struct SUnderlayCandidate {
+            PHLWINDOW              window;
+            SP<CWLSurfaceResource> surface; // null: the window has none to take
+            bool                   video    = true;
+            bool                   windowed = false; // in a window among others, not fullscreen alone
+        };
+        struct SUnderlayFound {
+            SUnderlayCandidate                                        candidate;
+            std::optional<Aquamarine::COutputState::SBufferPlacement> placement;
+        };
+        // found: on a 0 return, the candidate and its place it judged (prepareUnderlay takes them for the frame)
+        uint16_t     isUnderlayBlocked(bool full = false, SUnderlayFound* found = nullptr);
         bool         prepareUnderlay(bool commit);                                    // before a frame: true if it renders into the overlay
         bool         commitUnderlay(std::optional<CDamageRing::CTransaction> damage); // after it: the video on the primary, the frame over it
         void         leaveUnderlay();                                                 // the overlay goes off with the next commit
@@ -549,12 +560,6 @@ namespace Monitor {
         // a video at a global logical box, placed on the primary plane
         std::optional<Aquamarine::COutputState::SBufferPlacement> placementAt(SP<CWLSurfaceResource> video, const CBox& box);
         // an underlay's video, anywhere in its window's tree, within the plane's scaling
-        struct SUnderlayCandidate {
-            PHLWINDOW              window;
-            SP<CWLSurfaceResource> surface; // null: the window has none to take
-            bool                   video    = true;
-            bool                   windowed = false; // in a window among others, not fullscreen alone
-        };
         std::optional<SUnderlayCandidate>                         underlayCandidate();
         bool                                                      underlayBlurredOver(PHLWINDOW window, const CBox& hole);
         bool                                                      underlayClipped(PHLWINDOW window, const CBox& hole);

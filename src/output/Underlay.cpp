@@ -128,7 +128,7 @@ bool CMonitor::videoBlockedByCM(SP<CWLSurfaceResource> video, const Aquamarine::
     return placement.ycbcrEncoding != Aquamarine::AQ_OUTPUT_YCBCR_ENCODING_DEFAULT && (placement.ycbcrEncoding == Aquamarine::AQ_OUTPUT_YCBCR_ENCODING_BT2020) != BT2020;
 }
 
-uint16_t CMonitor::isUnderlayBlocked(bool full) {
+uint16_t CMonitor::isUnderlayBlocked(bool full, SUnderlayFound* found) {
     static auto PSHADER   = CConfigValue<std::string>("decoration:screen_shader");
     uint16_t    reasons   = 0;
     static auto PUNDERLAY = CConfigValue<Config::INTEGER>("render:underlay");
@@ -200,6 +200,8 @@ uint16_t CMonitor::isUnderlayBlocked(bool full) {
     }
 
     const auto PLACEMENT = underlayPlacement(PCANDIDATE, PVIDEO);
+    if (found)
+        *found = {.candidate = *CANDIDATE, .placement = PLACEMENT};
     if (!PLACEMENT) {
         reasons |= UL_BLOCK_TRANSFORM;
         if (!full)
@@ -498,14 +500,16 @@ bool CMonitor::prepareUnderlay(bool commit) {
     };
 
     // a frame committed later (render:new_render_scheduling's) composites on the primary
-    if (!commit || isUnderlayBlocked())
+    SUnderlayFound found;
+    if (!commit || isUnderlayBlocked(false, &found))
         return LEAVE();
 
-    // isUnderlayBlocked() found it, with a surface to take
-    const auto CANDIDATE  = underlayCandidate();
-    const auto PCANDIDATE = CANDIDATE->window;
-    const auto PVIDEO     = CANDIDATE->surface;
-    const auto PLACEMENT  = underlayPlacement(PCANDIDATE, PVIDEO);
+    // isUnderlayBlocked() found it, with a surface to take, and placed it, in this frame: no client event comes between
+    // this and commitUnderlay(), so what it judged holds through the commit
+    const auto& CANDIDATE  = found.candidate;
+    const auto  PCANDIDATE = CANDIDATE.window;
+    const auto  PVIDEO     = CANDIDATE.surface;
+    const auto& PLACEMENT  = found.placement;
     const auto ATTRS      = PVIDEO->m_current.buffer->dmabuf();
     if (!PLACEMENT || !ensureUnderlaySwapchain()) {
         LOG(Log::ERR, "prepareUnderlay: no overlay swapchain for {}", m_name);
@@ -526,13 +530,13 @@ bool CMonitor::prepareUnderlay(bool commit) {
 
     m_underlay.surface   = PVIDEO;
     m_underlay.window    = PCANDIDATE;
-    m_underlay.video     = CANDIDATE->video;
+    m_underlay.video     = CANDIDATE.video;
     m_underlay.format    = ATTRS.format;
     m_underlay.modifier  = ATTRS.modifier;
     m_underlay.placement = *PLACEMENT;
 
     // a window's content not declared opaque all over: that part composited over it, the hole the rest
-    const auto COMPOSITED = CANDIDATE->video ? CRegion{} : underlayComposited(PVIDEO, *PLACEMENT);
+    const auto COMPOSITED = CANDIDATE.video ? CRegion{} : underlayComposited(PVIDEO, *PLACEMENT);
     if (!pixman_region32_equal(COMPOSITED.pixman(), m_underlay.composited.pixman())) {
         m_underlay.composited = COMPOSITED;
         m_damage.damageEntire();
@@ -540,8 +544,8 @@ bool CMonitor::prepareUnderlay(bool commit) {
 
     // a window's content: the hole's corners as the renderer rounds the surface (ElementRenderer: the window's, less one).
     // A window's video reaching its window's corners: the hole is the window's rounded shape, cut to the video
-    const auto  SHAPE         = CANDIDATE->video && CANDIDATE->windowed ? underlayCorners(PCANDIDATE, PLACEMENT->destination) : CBox{};
-    const bool  ROUNDED       = !CANDIDATE->video || !SHAPE.empty();
+    const auto  SHAPE         = CANDIDATE.video && CANDIDATE.windowed ? underlayCorners(PCANDIDATE, PLACEMENT->destination) : CBox{};
+    const bool  ROUNDED       = !CANDIDATE.video || !SHAPE.empty();
     const auto  ROUND         = ROUNDED ? (PCANDIDATE->presentation().rounding() * sc<float>(m_scale)).inset(1.F) : Math::SCornerRadii{};
     const float ROUNDINGPOWER = ROUNDED ? PCANDIDATE->presentation().roundingPower() : 2.F;
     if (ROUND != m_underlay.round || ROUNDINGPOWER != m_underlay.roundingPower || SHAPE != m_underlay.shape) {
@@ -577,7 +581,7 @@ bool CMonitor::prepareUnderlay(bool commit) {
     }
 
     if (ENTERING) {
-        LOG(Log::DEBUG, "Entered an underlay ({}) to {:x}: \"{}\"", CANDIDATE->video ? "video" : "window content", rc<uintptr_t>(PCANDIDATE.get()), PCANDIDATE->metadata().title());
+        LOG(Log::DEBUG, "Entered an underlay ({}) to {:x}: \"{}\"", CANDIDATE.video ? "video" : "window content", rc<uintptr_t>(PCANDIDATE.get()), PCANDIDATE->metadata().title());
 
         // a video's composite takes its CM from the shader, not a fullscreen CTM, which would also hit the video; a window's
         // content and the composite take the CTM if it needs one. Set before the render
