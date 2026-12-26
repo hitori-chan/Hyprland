@@ -627,6 +627,17 @@ void CLinuxDMABufV1Protocol::updateScanoutTranche(SP<CWLSurfaceResource> surface
     }
 }
 
+void CLinuxDMABufV1Protocol::offerScanoutTranche(SP<CWLSurfaceResource> surface, PHLMONITOR pMonitor) {
+    // a monitor with no tranche would be sent the default one each time
+    if (!std::ranges::any_of(m_formatTable->m_monitorTranches, [&](const auto& pair) { return pair.first == pMonitor; }))
+        return;
+
+    for (auto const& f : m_feedbacks) {
+        if (f->m_surface == surface && !f->m_lastFeedbackWasScanout)
+            f->sendScanoutFeedback(pMonitor);
+    }
+}
+
 void CLinuxDMABUFFeedbackResource::sendScanoutFeedback(PHLMONITOR pMonitor) {
     if (!pMonitor) {
         LOG(Log::DEBUG, "updateScanoutTranche: resetting feedback");
