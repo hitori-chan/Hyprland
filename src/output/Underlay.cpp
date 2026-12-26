@@ -34,7 +34,8 @@ using namespace NColorManagement;
 using namespace Desktop::View;
 using namespace Monitor;
 
-static constexpr auto                                     UNDERLAY_KEEP = std::chrono::seconds(5); // the overlay's buffers out of the underlay
+static constexpr auto                                     UNDERLAY_KEEP   = std::chrono::seconds(5);        // the overlay's buffers out of the underlay
+static constexpr auto                                     UNDERLAY_RETEST = std::chrono::milliseconds(100); // a failed layout at another place of its size
 
 std::optional<Aquamarine::COutputState::SBufferPlacement> CMonitor::videoPlacement(PHLWINDOW window, SP<CWLSurfaceResource> video) {
     // the black main surface is the whole output, what the plane leaves uncovered
@@ -216,11 +217,17 @@ uint16_t CMonitor::isUnderlayBlocked(bool full, SUnderlayFound* found) {
             return reasons;
     }
 
-    if (m_underlayFailedOn.surface.lock() == PVIDEO && m_underlayFailedOn.format == ATTRS.format && m_underlayFailedOn.modifier == ATTRS.modifier &&
-        (!PLACEMENT || m_underlayFailedOn.placement == *PLACEMENT)) {
-        reasons |= UL_BLOCK_FAILED;
-        if (!full)
-            return reasons;
+    // a failed test is not tried again for the same layout at the same place; at another place of the same size not
+    // before UNDERLAY_RETEST: the plane may take a position it refused, but each test moves the format and back, and a
+    // drag moves it every frame
+    if (const auto& FAILED = m_underlayFailedOn; FAILED.surface.lock() == PVIDEO && FAILED.format == ATTRS.format && FAILED.modifier == ATTRS.modifier) {
+        const bool SAME_PLACE = !PLACEMENT || FAILED.placement == *PLACEMENT;
+        const bool SAME_SIZE  = PLACEMENT && FAILED.placement.source.size() == PLACEMENT->source.size() && FAILED.placement.destination.size() == PLACEMENT->destination.size();
+        if (SAME_PLACE || (SAME_SIZE && Time::steadyNow() - FAILED.at < UNDERLAY_RETEST)) {
+            reasons |= UL_BLOCK_FAILED;
+            if (!full)
+                return reasons;
+        }
     }
 
     if (inHDR() || (PLACEMENT && underlayBlockedByCM(PCANDIDATE, PVIDEO, *PLACEMENT)))
@@ -513,7 +520,11 @@ bool CMonitor::prepareUnderlay(bool commit) {
     const auto  ATTRS      = PVIDEO->m_current.buffer->dmabuf();
     if (!PLACEMENT || !ensureUnderlaySwapchain()) {
         LOG(Log::ERR, "prepareUnderlay: no overlay swapchain for {}", m_name);
-        m_underlayFailedOn = {.surface = PVIDEO, .format = ATTRS.format, .modifier = ATTRS.modifier, .placement = PLACEMENT.value_or(Aquamarine::COutputState::SBufferPlacement{})};
+        m_underlayFailedOn = {.surface   = PVIDEO,
+                              .format    = ATTRS.format,
+                              .modifier  = ATTRS.modifier,
+                              .placement = PLACEMENT.value_or(Aquamarine::COutputState::SBufferPlacement{}),
+                              .at        = Time::steadyNow()};
         return LEAVE();
     }
 
@@ -528,6 +539,7 @@ bool CMonitor::prepareUnderlay(bool commit) {
     const bool NEEDS_TEST =
         ENTERING || m_underlay.surface != PVIDEO || m_underlay.format != ATTRS.format || m_underlay.modifier != ATTRS.modifier || m_underlay.placement != *PLACEMENT;
 
+    const auto PREVIOUS  = m_underlay.placement;
     m_underlay.surface   = PVIDEO;
     m_underlay.window    = PCANDIDATE;
     m_underlay.video     = CANDIDATE.video;
@@ -537,9 +549,10 @@ bool CMonitor::prepareUnderlay(bool commit) {
 
     // a window's content not declared opaque all over: that part composited over it, the hole the rest
     const auto COMPOSITED = CANDIDATE.video || PCANDIDATE->contentOpaque(PVIDEO) ? CRegion{} : underlayComposited(PVIDEO, *PLACEMENT);
+    bool       reshaped   = false;
     if (!pixman_region32_equal(COMPOSITED.pixman(), m_underlay.composited.pixman())) {
         m_underlay.composited = COMPOSITED;
-        m_damage.damageEntire();
+        reshaped              = true;
     }
 
     // a window's content: the hole's corners as the renderer rounds the surface (ElementRenderer: the window's, less one).
@@ -552,7 +565,18 @@ bool CMonitor::prepareUnderlay(bool commit) {
         m_underlay.round         = ROUND;
         m_underlay.roundingPower = ROUNDINGPOWER;
         m_underlay.shape         = SHAPE;
-        m_damage.damageEntire();
+        reshaped                 = true;
+    }
+
+    // the corners and the composited part are cut to the hole, and both follow a window that moves: what they change lies
+    // where the hole was and where it is
+    if (reshaped) {
+        if (PREVIOUS.destination.empty() || PLACEMENT->destination.empty())
+            m_damage.damageEntire();
+        else {
+            m_damage.damage(PREVIOUS.destination.copy().expand(1));
+            m_damage.damage(PLACEMENT->destination.copy().expand(1));
+        }
     }
 
     if (NEEDS_TEST) {
@@ -576,8 +600,22 @@ bool CMonitor::prepareUnderlay(bool commit) {
             return LEAVE();
         }
 
-        // the hole follows the video's place: the overlay renders again
-        m_damage.damageEntire();
+        // the hole follows the video's place: the overlay renders again where it was and where it is, its rounded corners
+        // and a content's composited part inside its box (entering damages it all). In the same place too (another layout
+        // of the same surface, or another surface, whose commit need not have damaged what the overlay drew there): the
+        // test has staged the overlay's next buffer, and a frame without damage would flip the video alone, or skip, and
+        // leave that buffer to go out undrawn. The ring adds what the buffer's age asks for
+        if (PREVIOUS.destination.empty() || PLACEMENT->destination.empty())
+            m_damage.damageEntire();
+        else {
+            if (PREVIOUS != *PLACEMENT)
+                m_damage.damage(PREVIOUS.destination.copy().expand(1));
+            m_damage.damage(PLACEMENT->destination.copy().expand(1));
+        }
+
+        // a hole off the output damages nothing, and the tested frame must render all the same
+        if (!m_damage.hasChanged())
+            m_damage.damageEntire();
     }
 
     if (ENTERING) {
@@ -758,5 +796,5 @@ void CMonitor::leaveUnderlay() {
 }
 
 void CMonitor::underlayFailed() {
-    m_underlayFailedOn = {.surface = m_underlay.surface, .format = m_underlay.format, .modifier = m_underlay.modifier, .placement = m_underlay.placement};
+    m_underlayFailedOn = {.surface = m_underlay.surface, .format = m_underlay.format, .modifier = m_underlay.modifier, .placement = m_underlay.placement, .at = Time::steadyNow()};
 }

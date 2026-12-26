@@ -551,6 +551,7 @@ namespace Monitor {
             uint32_t                                   format   = DRM_FORMAT_INVALID;
             uint64_t                                   modifier = DRM_FORMAT_MOD_INVALID;
             Aquamarine::COutputState::SBufferPlacement placement;
+            Time::steady_tp                            at; // an underlay's: when it failed
         };
         SScanoutFailure m_dsFailedOn;
         SScanoutFailure m_underlayFailedOn;
