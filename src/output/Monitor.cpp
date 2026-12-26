@@ -2075,15 +2075,22 @@ bool CMonitor::attemptDirectScanout() {
             m_skippedFrame.scanoutMain = PCANDIDATE->wlSurface()->resource();
         scheduleSkippedFrameEvents();
 
-        const bool CURSORUPDATED = m_scanoutNeedsCursorUpdate;
-        if (m_scanoutNeedsCursorUpdate) {
+        // colour state this frame changed goes out over the same buffer: the HDR headroom's ramp steps MaxCLL each
+        // frame, and its last step leaves nothing pending to tell, so skipping it would hold the panel's backlight at
+        // the step before. The setters run on a change only, so a flag here is a change
+        constexpr uint32_t COLOR_STATE = Aquamarine::COutputState::AQ_OUTPUT_STATE_HDR | Aquamarine::COutputState::AQ_OUTPUT_STATE_CTM |
+            Aquamarine::COutputState::AQ_OUTPUT_STATE_WCG | Aquamarine::COutputState::AQ_OUTPUT_STATE_GAMMA_LUT | Aquamarine::COutputState::AQ_OUTPUT_STATE_DEGAMMA_LUT;
+        const bool         COLOR_PENDING = m_output->state->state().committed & COLOR_STATE;
+
+        const bool         CURSORUPDATED = m_scanoutNeedsCursorUpdate;
+        if (m_scanoutNeedsCursorUpdate || COLOR_PENDING) {
             if (!m_output->test()) {
-                LOG(Log::TRACE, "attemptDirectScanout: failed basic test on cursor update");
+                LOG(Log::TRACE, "attemptDirectScanout: failed basic test on {} update", COLOR_PENDING ? "colour" : "cursor");
                 return false;
             }
 
             if (!m_output->commit()) {
-                LOG(Log::TRACE, "attemptDirectScanout: failed to commit cursor update");
+                LOG(Log::TRACE, "attemptDirectScanout: failed to commit {} update", COLOR_PENDING ? "colour" : "cursor");
                 m_lastScanout.reset();
                 return false;
             }
