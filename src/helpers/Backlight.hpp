@@ -3,10 +3,6 @@
 #include "memory/Memory.hpp"
 #include "signal/Signal.hpp"
 
-#include <hyprutils/os/FileDescriptor.hpp>
-
-struct wl_event_source;
-
 namespace Backlight {
     // The built-in panel's SDR white in nits: appledrm's backlight (apple-panel-bl) counts its brightness in nits, and
     // its actual_brightness is the level the DCP shows, the driver's dim on battery included. Followed by the kernel's
@@ -15,7 +11,6 @@ namespace Backlight {
     class CPanelBacklight {
       public:
         CPanelBacklight();
-        ~CPanelBacklight();
 
         CPanelBacklight(const CPanelBacklight&)            = delete;
         CPanelBacklight(CPanelBacklight&&)                 = delete;
@@ -23,18 +18,16 @@ namespace Backlight {
         CPanelBacklight& operator=(CPanelBacklight&&)      = delete;
 
         float            nits() const;
-        void             onUevents();
 
         struct {
             CSignalT<float> changed;
         } m_events;
 
       private:
-        void                           update();
+        void                update();
 
-        Hyprutils::OS::CFileDescriptor m_fd;
-        wl_event_source*               m_source = nullptr;
-        float                          m_nits   = 0;
+        CHyprSignalListener m_ueventsBacklight, m_ueventsPower;
+        float               m_nits = 0;
     };
 
     UP<CPanelBacklight>& panel();
