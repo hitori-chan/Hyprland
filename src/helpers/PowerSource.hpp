@@ -5,9 +5,7 @@
 
 #include <filesystem>
 
-#include <hyprutils/os/FileDescriptor.hpp>
 
-struct wl_event_source;
 
 namespace Power {
     // Whether the system runs on its battery, by the kernel's own test (power_supply_is_system_supplied()):
@@ -19,7 +17,6 @@ namespace Power {
     class CPowerSourceWatcher {
       public:
         CPowerSourceWatcher();
-        ~CPowerSourceWatcher();
 
         CPowerSourceWatcher(const CPowerSourceWatcher&)            = delete;
         CPowerSourceWatcher(CPowerSourceWatcher&&)                 = delete;
@@ -27,7 +24,6 @@ namespace Power {
         CPowerSourceWatcher& operator=(CPowerSourceWatcher&&)      = delete;
 
         bool                 onBattery() const;
-        void                 onUevents();
 
         struct {
             CSignalT<bool> changed;
@@ -36,8 +32,7 @@ namespace Power {
       private:
         void                           update();
 
-        Hyprutils::OS::CFileDescriptor m_fd;
-        wl_event_source*               m_source    = nullptr;
+        CHyprSignalListener            m_uevents;
         bool                           m_onBattery = false;
     };
 
