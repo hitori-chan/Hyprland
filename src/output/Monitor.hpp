@@ -182,6 +182,7 @@ namespace Monitor {
             bool                                       active       = false; // the overlay plane is on
             bool                                       videoDamaged = false; // a new video buffer since the last commit
         } m_underlay;
+        SP<EventLoop::CEventLoopTimer> m_underlayRelease; // the overlay's buffers go a while after the leave
 
         // a frame that flips nothing (an underlay's video, or a direct scan-out's buffer, unchanged): no presentation paces
         // the clients, so what a flip would answer goes out a refresh after the last presentation or the last such answer

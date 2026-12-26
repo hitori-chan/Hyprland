@@ -34,6 +34,8 @@ using namespace NColorManagement;
 using namespace Desktop::View;
 using namespace Monitor;
 
+static constexpr auto UNDERLAY_KEEP = std::chrono::seconds(5); // the overlay's buffers out of the underlay
+
 std::optional<Aquamarine::COutputState::SBufferPlacement> CMonitor::videoPlacement(PHLWINDOW window, SP<CWLSurfaceResource> video) {
     // the black main surface is the whole output, what the plane leaves uncovered
     const auto MAINBOX = window->wlSurface()->getSurfaceBoxGlobal();
@@ -714,8 +716,25 @@ void CMonitor::leaveUnderlay() {
 
     const bool ENTERED = m_underlay.entered;
 
-    // aquamarine keeps the buffer the overlay scans out until the plane goes off
-    m_underlay = {};
+    // aquamarine keeps the buffer the overlay scans out until the plane goes off. The overlay's buffers outlive the leave
+    // (a menu or a popup over the video leaves and comes back, each time a reallocation of the output's size): they go
+    // UNDERLAY_KEEP later if no underlay came back, or at a modeset. Their contents are stale then: entering damages all
+    auto SWAPCHAIN = std::move(m_underlay.swapchain);
+    m_underlay     = {};
+    if (SWAPCHAIN) {
+        m_underlay.swapchain = std::move(SWAPCHAIN);
+        if (!m_underlayRelease) {
+            m_underlayRelease = makeShared<EventLoop::CEventLoopTimer>(
+                std::nullopt,
+                [self = m_self](SP<EventLoop::CEventLoopTimer>, void*) {
+                    if (const auto MON = self.lock(); MON && !MON->m_underlay.entered)
+                        MON->m_underlay.swapchain.reset();
+                },
+                nullptr);
+            EventLoop::mgr()->addTimer(m_underlayRelease);
+        }
+        m_underlayRelease->updateTimeout(UNDERLAY_KEEP);
+    }
 
     if (!ENTERED)
         return;

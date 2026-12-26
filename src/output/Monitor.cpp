@@ -681,8 +681,10 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
 
     LOG(Log::DEBUG, "Applying monitor rule for {}", m_name);
 
-    // a modeset would state the overlay again at the old mode: back to the primary alone first
+    // a modeset would state the overlay again at the old mode: back to the primary alone first, its buffers of the old
+    // size gone
     leaveUnderlay();
+    m_underlay.swapchain.reset();
     // and a direct scan-out left too: its format, the client's (NV12 for a video), is neither the modeset's to start
     // from nor the composite's to come back to, which the modeset would save as such
     if (!m_lastScanout.expired())
