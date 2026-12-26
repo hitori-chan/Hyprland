@@ -10,6 +10,7 @@
 #include "../helpers/Backlight.hpp"
 #include "../helpers/math/Math.hpp"
 #include "../protocols/ColorManagement.hpp"
+#include "../protocols/LinuxDMABUF.hpp"
 #include "../Compositor.hpp"
 #include "../config/ConfigValue.hpp"
 #include "../config/shared/monitor/MonitorRuleManager.hpp"
@@ -2771,8 +2772,17 @@ bool CMonitor::attemptDirectScanout() {
     static const auto PSAMEFIFO = CConfigValue<Config::BOOL>("debug:ds_handle_same_buffer_fifo");
 
     const auto        blockedReason = isDSBlocked();
-    if (blockedReason)
+    if (blockedReason) {
+        // the formats of the plane went to the window's surface as it went fullscreen: one made since, as Wine's for a
+        // game above its own window, or a feedback asked for since, never had them
+        if (blockedReason == DS_BLOCK_FORMAT) {
+            const auto CANDIDATE = m_solitaryClient.lock();
+            if (const auto SURFACE = CANDIDATE ? CANDIDATE->getScanoutResource() : nullptr; SURFACE && PROTO::linuxDma)
+                PROTO::linuxDma->offerScanoutTranche(SURFACE, m_self.lock());
+        }
+
         return false;
+    }
 
     // a direct scan-out takes over from an underlay: the overlay goes off with its commit
     const bool LEFT_UNDERLAY = m_underlay.entered;
