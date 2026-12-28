@@ -125,6 +125,7 @@ void CMonitor::emitReservedChangedIfNeeded() {
 void CMonitor::onConnect(bool noRule) {
     m_primaryTakesCache = {};
     m_dsFailedOn        = {};
+    m_underlayFailedOn  = {};
     Event::bus()->m_events.monitor.preAdded.emit(m_self.lock());
     CScopeGuard x = {[]() { State::monitorLayoutController()->arrange(); }};
 
@@ -685,7 +686,8 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
     leaveUnderlay();
     // and a direct scan-out left too: its format, the client's (NV12 for a video), is neither the modeset's to start
     // from nor the composite's to come back to, which the modeset would save as such
-    if (!m_lastScanout.expired())
+    // (a client that has just died leaves the scan-out active behind it)
+    if (!m_lastScanout.expired() || m_directScanoutIsActive)
         handleDSleave();
 
     if (m_forceSize.has_value())
@@ -1823,13 +1825,16 @@ uint32_t CMonitor::isSolitaryBlocked(bool full) {
 }
 
 void CMonitor::recheckSolitary() {
+    const bool HADSOLITARY = !m_solitaryClient.expired();
     m_solitaryClient.reset(); // reset it, if we find one it will be set.
 
-    // a failed direct-scanout or underlay test is tried again once solitary rendering ends
+    // a failed direct-scanout or underlay test is tried again once solitary rendering ends. A window's underlay is there
+    // without it, and is asked for at each frame: its failure stands until then
     const auto PWORKSPACE = m_activeWorkspace;
     if (!PWORKSPACE || isSolitaryBlocked()) {
-        m_dsFailedOn       = {};
-        m_underlayFailedOn = {};
+        m_dsFailedOn = {};
+        if (HADSOLITARY)
+            m_underlayFailedOn = {};
         return;
     }
 
