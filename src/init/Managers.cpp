@@ -14,6 +14,8 @@
 #include "../config/supplementary/executor/Executor.hpp"
 #include "../config/supplementary/propRefresher/PropRefresher.hpp"
 #include "../debug/Overlay.hpp"
+#include "../debug/log/Logger.hpp"
+#include "../debug/log/RollingLogFollow.hpp"
 #include "../desktop/history/WindowHistoryTracker.hpp"
 #include "../desktop/history/WorkspaceHistoryTracker.hpp"
 #include "../desktop/state/FadingOutState.hpp"
@@ -197,6 +199,11 @@ static void registerExitHandler() {
 
     PriorityStage::ensureStorage();
     NormalStage::ensureStorage();
+
+    // and the logger, which destroying each of them writes to: with nothing logged yet (--verify-config) it would come
+    // after the handler and be gone before it runs
+    std::ignore = Log::logger();
+    std::ignore = Log::SRollingLogFollow::get();
 
     std::atexit([] { Managers::destroyAll(); });
 }
