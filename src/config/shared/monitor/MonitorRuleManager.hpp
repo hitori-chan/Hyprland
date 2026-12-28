@@ -2,6 +2,8 @@
 
 #include <vector>
 #include <optional>
+#include <string>
+#include <unordered_map>
 
 #include "MonitorRule.hpp"
 #include "../../../desktop/DesktopTypes.hpp"
@@ -31,13 +33,23 @@ namespace Config {
         const std::vector<CMonitorRule>& all();
         std::vector<CMonitorRule>&       allMut();
 
+        // A runtime enable or disable of one output, by connector name, that
+        // clear() keeps: a plugin's policy (an internal panel off while its
+        // lid is shut over another output) outlives a config reload, which
+        // applies the rules before plugins hear of it. nullopt drops it;
+        // !apply leaves the change to the next rules pass (a plugin's unload,
+        // which its next load may take back). A disable never takes the last
+        // real output; a wlr-output-management client's state still wins.
+        void                             setEnabledOverride(const std::string& name, std::optional<bool> enabled, bool apply = true);
+
         struct {
             CSignalT<> stateReloaded;
         } m_events;
 
       private:
-        std::vector<CMonitorRule> m_rules;
-        bool                      m_reloadScheduled = false;
+        std::vector<CMonitorRule>             m_rules;
+        std::unordered_map<std::string, bool> m_enabledOverrides;
+        bool                                  m_reloadScheduled = false;
 
         struct {
             CHyprSignalListener preChecksRender;

@@ -11,6 +11,7 @@
 #include "../../../desktop/view/window/Window.hpp"
 #include "../../../desktop/state/WindowState.hpp"
 
+#include <algorithm>
 #include <ranges>
 #include <hyprutils/utils/ScopeGuard.hpp>
 
@@ -41,8 +42,33 @@ void CMonitorRuleManager::add(CMonitorRule&& x) {
     scheduleReload();
 }
 
+void CMonitorRuleManager::setEnabledOverride(const std::string& name, std::optional<bool> enabled, bool apply) {
+    const auto IT = m_enabledOverrides.find(name);
+    if (enabled ? IT != m_enabledOverrides.end() && IT->second == *enabled : IT == m_enabledOverrides.end())
+        return;
+
+    if (enabled)
+        m_enabledOverrides[name] = *enabled;
+    else
+        m_enabledOverrides.erase(IT);
+
+    if (!apply)
+        return;
+
+    // the rules pass runs before a frame: an idle session must draw one
+    scheduleReload();
+    for (const auto& m : State::monitorState()->monitors())
+        m->scheduleFrame();
+}
+
 CMonitorRule CMonitorRuleManager::get(const PHLMONITOR PMONITOR) {
-    auto applyWlrOutputConfig = [PMONITOR](CMonitorRule rule) -> CMonitorRule {
+    auto applyOverrides = [this, PMONITOR](CMonitorRule rule) -> CMonitorRule {
+        if (const auto IT = m_enabledOverrides.find(PMONITOR->m_name); IT != m_enabledOverrides.end()) {
+            const bool OTHER = std::ranges::any_of(State::monitorState()->monitors(), [PMONITOR](const auto& m) { return m != PMONITOR && !m->m_isUnsafeFallback; });
+            if (IT->second || OTHER)
+                rule.m_disabled = !IT->second;
+        }
+
         const auto CONFIG = PROTO::outputManagement->getOutputStateFor(PMONITOR);
 
         if (!CONFIG)
@@ -95,14 +121,14 @@ CMonitorRule CMonitorRuleManager::get(const PHLMONITOR PMONITOR) {
 
     for (auto const& r : m_rules | std::views::reverse) {
         if (PMONITOR->matchesStaticSelector(r.m_name))
-            return applyWlrOutputConfig(r);
+            return applyOverrides(r);
     }
 
     LOG(Log::WARN, "No rule found for {}, trying to use the first.", PMONITOR->m_name);
 
     for (auto const& r : m_rules) {
         if (r.m_name.empty())
-            return applyWlrOutputConfig(r);
+            return applyOverrides(r);
     }
 
     LOG(Log::WARN, "No rules configured. Using the default hardcoded one.");
@@ -113,7 +139,7 @@ CMonitorRule CMonitorRuleManager::get(const PHLMONITOR PMONITOR) {
     fallbackRule.m_resolution = Vector2D{};
     fallbackRule.m_offset     = Vector2D{-INT32_MAX, -INT32_MAX};
     fallbackRule.m_scale      = -1;
-    return applyWlrOutputConfig(fallbackRule);
+    return applyOverrides(fallbackRule);
 }
 
 const std::vector<CMonitorRule>& CMonitorRuleManager::all() {

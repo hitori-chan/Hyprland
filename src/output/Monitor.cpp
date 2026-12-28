@@ -447,6 +447,14 @@ void CMonitor::onDisconnect(bool destroy) {
         Config::monitorRuleMgr()->scheduleReload();
     }
 
+    // the last enabled output going: one kept off (an override, a rule
+    // since dropped) comes back as the rules say, plugin or not
+    if (!BACKUPMON)
+        EventLoop::mgr()->doLater([] {
+            if (Config::monitorRuleMgr())
+                Config::monitorRuleMgr()->ensureMonitorStatus();
+        });
+
     m_listeners.frame.reset();
     m_listeners.presented.reset();
     m_listeners.needsFrame.reset();
