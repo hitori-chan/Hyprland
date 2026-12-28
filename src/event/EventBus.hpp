@@ -175,6 +175,11 @@ namespace Event {
                 // (a plugin's on-top surface) sets the flag, and solitary /
                 // direct scanout yield like for the notification overlay
                 Event<PHLMONITOR, bool&> blockSolitary;
+                // a workspace the compositor makes up for this monitor (its
+                // first when it connects, the plug when its shown one moves
+                // away): a listener may name the numbered ID, taken when it
+                // is free and no workspace rule binds it elsewhere
+                Event<PHLMONITOR, std::optional<uint32_t>&> pickWorkspace;
             } monitor;
 
             struct {

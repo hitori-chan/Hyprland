@@ -3,6 +3,7 @@
 #include "StateTracker.hpp"
 #include "Target.hpp"
 
+#include <optional>
 #include <ranges>
 #include <string>
 #include "../../helpers/memory/ManagerRegistry.hpp"
@@ -39,4 +40,8 @@ namespace State::Workspace {
     };
 
     UP<CState>& state();
+
+    // the ID monitor.pickWorkspace names for a workspace made up for this
+    // monitor, when no workspace has it and no rule binds it elsewhere
+    std::optional<::Workspace::WorkspaceIDContainer> pickedNumberedID(const PHLMONITOR& monitor);
 }

@@ -106,6 +106,11 @@ class CHyprlandPolicyContext final : public IPolicyContext {
         if (!MONITOR)
             return {};
 
+        if (const auto PICKED = pickedNumberedID(MONITOR); PICKED) {
+            const auto ADDRESS = std::to_string(*PICKED);
+            return {{.identity = SWorkspaceIdentity{::Workspace::SWorkspaceNumberedID{*PICKED}, ADDRESS}}};
+        }
+
         for (::Workspace::WorkspaceIDContainer id = 1; id < std::numeric_limits<::Workspace::WorkspaceIDContainer>::max(); ++id) {
             const auto               ADDRESS = std::to_string(id);
             const SWorkspaceIdentity IDENTITY{::Workspace::SWorkspaceNumberedID{id}, ADDRESS};

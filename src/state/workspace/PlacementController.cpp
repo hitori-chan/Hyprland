@@ -278,11 +278,14 @@ void CPlacementController::moveWorkspaceToMonitor(PHLWORKSPACE pWorkspace, PHLMO
             if (!nextWorkspaceOnMonitor) {
                 ::Workspace::WorkspaceIDContainer nextWorkspaceOnMonitorID = 1;
 
-                while (state()->query().numbered(::Workspace::SWorkspaceNumberedID{nextWorkspaceOnMonitorID}).run() || [&]() -> bool {
-                    const auto B = Config::workspaceRuleMgr()->getBoundMonitorForWS(std::to_string(nextWorkspaceOnMonitorID));
-                    return B && B != POLDMON;
-                }())
-                    nextWorkspaceOnMonitorID++;
+                if (const auto PICKED = POLDMON ? pickedNumberedID(POLDMON) : std::nullopt; PICKED)
+                    nextWorkspaceOnMonitorID = *PICKED;
+                else
+                    while (state()->query().numbered(::Workspace::SWorkspaceNumberedID{nextWorkspaceOnMonitorID}).run() || [&]() -> bool {
+                        const auto B = Config::workspaceRuleMgr()->getBoundMonitorForWS(std::to_string(nextWorkspaceOnMonitorID));
+                        return B && B != POLDMON;
+                    }())
+                        nextWorkspaceOnMonitorID++;
 
                 LOG(Log::DEBUG, "moveWorkspaceToMonitor: Plugging gap with new {}", nextWorkspaceOnMonitorID);
 

@@ -3,6 +3,7 @@
 #include "LifecyclePolicyAdapter.hpp"
 #include "../../config/shared/workspace/WorkspaceRuleManager.hpp"
 #include "../../debug/log/Logger.hpp"
+#include "../../event/EventBus.hpp"
 #include "../../workspace/RegularWorkspace.hpp"
 #include "../../workspace/SpecialWorkspace.hpp"
 #include "../../workspace/filter/WorkspaceFilter.hpp"
@@ -15,6 +16,21 @@ using namespace State::Workspace;
 UP<CState>& State::Workspace::state() {
     static UP<CState> instance;
     return instance;
+}
+
+std::optional<::Workspace::WorkspaceIDContainer> State::Workspace::pickedNumberedID(const PHLMONITOR& monitor) {
+    std::optional<uint32_t> id;
+    Event::bus()->m_events.monitor.pickWorkspace.emit(monitor, id);
+    if (!id || *id == 0 || *id > std::numeric_limits<int32_t>::max())
+        return std::nullopt;
+
+    if (state()->query().numbered(::Workspace::SWorkspaceNumberedID{*id}).run())
+        return std::nullopt;
+
+    if (const auto BOUND = Config::workspaceRuleMgr()->getBoundMonitorForWS(std::to_string(*id)); BOUND && BOUND != monitor)
+        return std::nullopt;
+
+    return *id;
 }
 
 const std::vector<PHLWORKSPACEREF>& CState::workspaceRefs() const {
