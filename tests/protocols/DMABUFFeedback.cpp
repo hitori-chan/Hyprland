@@ -161,6 +161,79 @@ TEST_F(CDMABUFFormatTableTest, YUVIsScannedOutOnlyInARendererLayout) {
     expectFormats(table, table.m_monitorTranches.front().second, {{DRM_FORMAT_NV12, I915_FORMAT_MOD_X_TILED}, {DRM_FORMAT_XRGB8888, I915_FORMAT_MOD_X_TILED}});
 }
 
+TEST_F(CDMABUFFormatTableTest, AnOrderThatOnlyItsOppositeScansOutGoesToTheDisplaysDevice) {
+    // a plane that takes tiled BGRA, and RGBA only linear
+    const SDMABUFTranche renderer{
+        .device = 1,
+        .formats =
+            {
+                {DRM_FORMAT_ABGR8888, {I915_FORMAT_MOD_X_TILED, DRM_FORMAT_MOD_LINEAR}},
+                {DRM_FORMAT_ARGB8888, {I915_FORMAT_MOD_X_TILED, DRM_FORMAT_MOD_LINEAR}},
+            },
+    };
+    std::vector<std::pair<PHLMONITORREF, SDMABUFTranche>> monitors;
+    monitors.emplace_back(PHLMONITORREF{},
+                          SDMABUFTranche{
+                              .device  = 1,
+                              .flags   = ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SCANOUT,
+                              .formats = {{DRM_FORMAT_ARGB8888, {I915_FORMAT_MOD_X_TILED, DRM_FORMAT_MOD_LINEAR}}, {DRM_FORMAT_ABGR8888, {DRM_FORMAT_MOD_LINEAR}}},
+                          });
+
+    const std::vector<std::pair<uint32_t, uint64_t>> RGBA = {{DRM_FORMAT_ABGR8888, I915_FORMAT_MOD_X_TILED}, {DRM_FORMAT_ABGR8888, DRM_FORMAT_MOD_LINEAR}};
+    const std::vector<std::pair<uint32_t, uint64_t>> BGRA = {{DRM_FORMAT_ARGB8888, I915_FORMAT_MOD_X_TILED}, {DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR}};
+    std::vector<std::pair<uint32_t, uint64_t>>       both = RGBA;
+    both.insert(both.end(), BGRA.begin(), BGRA.end());
+
+    const CDMABUFFormatTable split{renderer, monitors, 2};
+    expectFormats(split, split.m_rendererTranche, BGRA);
+    expectFormats(split, split.m_wrongOrderTranche, RGBA);
+    EXPECT_EQ(split.m_wrongOrderTranche.device, 2);
+    EXPECT_EQ(split.m_wrongOrderTranche.flags, 0);
+
+    // one device for both, or none known: every format is the main device's
+    for (const dev_t DEVICE : {0, 1}) {
+        const CDMABUFFormatTable one{renderer, monitors, DEVICE};
+        expectFormats(one, one.m_rendererTranche, both);
+        EXPECT_TRUE(one.m_wrongOrderTranche.indices.empty());
+    }
+
+    // a plane that takes both orders tiled: the renderer's own list
+    monitors.front().second.formats.back().modifiers.push_back(I915_FORMAT_MOD_X_TILED);
+    const CDMABUFFormatTable either{renderer, monitors, 2};
+    expectFormats(either, either.m_rendererTranche, both);
+    EXPECT_TRUE(either.m_wrongOrderTranche.indices.empty());
+}
+
+TEST_F(CDMABUFFormatTableTest, AnOrderThatScansOutInAnotherTiledLayoutStays) {
+    // a plane that takes BGRA in one tiled layout and RGBA in another: RGBA scans out, so it stays the main device's
+    const SDMABUFTranche renderer{
+        .device = 1,
+        .formats =
+            {
+                {DRM_FORMAT_ABGR8888, {I915_FORMAT_MOD_X_TILED, I915_FORMAT_MOD_Y_TILED, DRM_FORMAT_MOD_LINEAR}},
+                {DRM_FORMAT_ARGB8888, {I915_FORMAT_MOD_X_TILED, DRM_FORMAT_MOD_LINEAR}},
+            },
+    };
+    std::vector<std::pair<PHLMONITORREF, SDMABUFTranche>> monitors;
+    monitors.emplace_back(PHLMONITORREF{},
+                          SDMABUFTranche{
+                              .device  = 1,
+                              .flags   = ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SCANOUT,
+                              .formats = {{DRM_FORMAT_ARGB8888, {I915_FORMAT_MOD_X_TILED}}, {DRM_FORMAT_ABGR8888, {I915_FORMAT_MOD_Y_TILED}}},
+                          });
+
+    const CDMABUFFormatTable table{renderer, monitors, 2};
+    EXPECT_TRUE(table.m_wrongOrderTranche.indices.empty());
+    expectFormats(table, table.m_rendererTranche,
+                  {
+                      {DRM_FORMAT_ABGR8888, I915_FORMAT_MOD_X_TILED},
+                      {DRM_FORMAT_ABGR8888, I915_FORMAT_MOD_Y_TILED},
+                      {DRM_FORMAT_ABGR8888, DRM_FORMAT_MOD_LINEAR},
+                      {DRM_FORMAT_ARGB8888, I915_FORMAT_MOD_X_TILED},
+                      {DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR},
+                  });
+}
+
 class CDMABUFFeedbackOutput : public Aquamarine::IOutput {
   public:
     bool commit() override {

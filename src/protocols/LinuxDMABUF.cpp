@@ -8,6 +8,7 @@
 #include <xf86drm.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include "core/Compositor.hpp"
 #include "render/Renderer.hpp"
 #include "types/DMABuffer.hpp"
@@ -27,8 +28,54 @@ static std::optional<dev_t> devIDFromFD(int fd) {
     return stat.st_rdev;
 }
 
-CDMABUFFormatTable::CDMABUFFormatTable(SDMABUFTranche _rendererTranche, std::vector<std::pair<PHLMONITORREF, SDMABUFTranche>> tranches_) :
-    m_rendererTranche(_rendererTranche), m_monitorTranches(tranches_) {
+// One device's primary and render nodes differ in dev_t too. A node libdrm cannot name counts as the same device, and
+// says so: the formats then stay in one tranche, as without this
+static bool sameDRMDevice(dev_t a, dev_t b) {
+    if (a == b)
+        return true;
+
+    drmDevice* devA  = nullptr;
+    drmDevice* devB  = nullptr;
+    const bool KNOWN = drmGetDeviceFromDevId(a, 0, &devA) == 0 && drmGetDeviceFromDevId(b, 0, &devB) == 0;
+    const bool SAME  = !KNOWN || drmDevicesEqual(devA, devB);
+    if (!KNOWN)
+        LOG(Log::WARN, "dmabuf: no DRM device for the node {}:{} or {}:{}, taken as one device", major(a), minor(a), major(b), minor(b));
+    drmFreeDevice(&devA);
+    drmFreeDevice(&devB);
+    return SAME;
+}
+
+static bool hasLayout(const std::vector<SDRMFormat>& formats, uint32_t format, uint64_t modifier) {
+    return std::ranges::any_of(formats, [&](const SDRMFormat& f) { return f.drmFormat == format && std::ranges::contains(f.modifiers, modifier); });
+}
+
+// Whether a plane takes a tiled layout of the renderer's with red and blue the other way round, and none in this order:
+// Apple's display controllers scan out compressed BGRA, not RGBA. The whole format then leaves the main device's tranche,
+// its linear layout too: a client that reads that tranche alone would else still find the order. One that reads it alone and
+// draws only this order would lose it: none is known, Mesa's EGL and WSI take every tranche's formats. Only the 8888 formats:
+// a deeper RGBA stays where it is. One answer for every monitor, as the default feedback is one: a plane of any of them that
+// takes a tiled layout of this order keeps it in the main tranche.
+bool CDMABUFFormatTable::otherOrderScansOut(const SDRMFormat& format) const {
+    uint32_t other = DRM_FORMAT_INVALID;
+    switch (format.drmFormat) {
+        case DRM_FORMAT_ABGR8888: other = DRM_FORMAT_ARGB8888; break;
+        case DRM_FORMAT_XBGR8888: other = DRM_FORMAT_XRGB8888; break;
+        default: return false;
+    }
+
+    const auto TILED     = [](uint64_t mod) { return mod != DRM_FORMAT_MOD_LINEAR && mod != DRM_FORMAT_MOD_INVALID; };
+    const auto SCANS_OUT = [this](uint32_t fmt, uint64_t mod) {
+        return std::ranges::any_of(m_monitorTranches, [&](const auto& pair) { return hasLayout(pair.second.formats, fmt, mod); });
+    };
+
+    if (std::ranges::any_of(format.modifiers, [&](uint64_t mod) { return TILED(mod) && SCANS_OUT(format.drmFormat, mod); }))
+        return false;
+
+    return std::ranges::any_of(format.modifiers, [&](uint64_t mod) { return TILED(mod) && hasLayout(m_rendererTranche.formats, other, mod) && SCANS_OUT(other, mod); });
+}
+
+CDMABUFFormatTable::CDMABUFFormatTable(SDMABUFTranche _rendererTranche, std::vector<std::pair<PHLMONITORREF, SDMABUFTranche>> tranches_, dev_t displayDevice) :
+    m_rendererTranche(_rendererTranche), m_wrongOrderTranche{.device = displayDevice}, m_monitorTranches(tranches_) {
 
     static const auto PSKIP_NON_KMS = CConfigValue<Config::BOOL>("quirks:skip_non_kms_dmabuf_formats");
     m_skipNonKMSFormats             = *PSKIP_NON_KMS;
@@ -41,6 +88,12 @@ CDMABUFFormatTable::CDMABUFFormatTable(SDMABUFTranche _rendererTranche, std::vec
 
     m_rendererTranche.indices.clear();
     for (auto const& fmt : m_rendererTranche.formats) {
+        // Chromium renders to RGBA wherever the main device's tranches have it. Such a format goes into a tranche of the
+        // display's device: a client that takes every tranche's formats still finds it; Chromium, which reads the main
+        // device's alone, keeps RGBA but commits it in the linear layout, which the plane takes.
+        const bool WRONG_ORDER = displayDevice && displayDevice != m_rendererTranche.device && otherOrderScansOut(fmt);
+        auto&      indices     = WRONG_ORDER ? m_wrongOrderTranche.indices : m_rendererTranche.indices;
+
         for (auto const& mod : fmt.modifiers) {
             LOG(Log::TRACE, "Render format 0x{:x} ({}) with mod 0x{:x} ({})", fmt.drmFormat, NFormatUtils::drmFormatName(fmt.drmFormat), mod, NFormatUtils::drmModifierName(mod));
             if (m_skipNonKMSFormats && !m_monitorTranches.empty()) {
@@ -56,7 +109,7 @@ CDMABUFFormatTable::CDMABUFFormatTable(SDMABUFTranche _rendererTranche, std::vec
             auto [_, inserted] = formats.emplace(fmt.drmFormat, mod);
             if (inserted) {
                 // if it was inserted into set, then its unique and will have a new index in vec
-                m_rendererTranche.indices.push_back(i++);
+                indices.push_back(i++);
                 formatsVec.push_back(SDMABUFFormatTableEntry{
                     .fmt      = fmt.drmFormat,
                     .modifier = mod,
@@ -64,7 +117,7 @@ CDMABUFFormatTable::CDMABUFFormatTable(SDMABUFTranche _rendererTranche, std::vec
             } else {
                 // if it wasn't inserted then find its index in vec
                 auto it = std::ranges::find_if(formatsVec, [fmt, mod](const SDMABUFFormatTableEntry& oth) { return oth.fmt == fmt.drmFormat && oth.modifier == mod; });
-                m_rendererTranche.indices.push_back(it - formatsVec.begin());
+                indices.push_back(it - formatsVec.begin());
             }
         }
     }
@@ -372,10 +425,17 @@ void CLinuxDMABUFFeedbackResource::sendTranche(SDMABUFTranche& tranche) {
     m_resource->sendTrancheDone();
 }
 
+void CLinuxDMABUFFeedbackResource::sendRendererTranches() {
+    auto& formatTable = PROTO::linuxDma->m_formatTable;
+
+    sendTranche(formatTable->m_rendererTranche);
+    if (!formatTable->m_wrongOrderTranche.indices.empty())
+        sendTranche(formatTable->m_wrongOrderTranche);
+}
+
 // default tranche is based on renderer (egl)
 void CLinuxDMABUFFeedbackResource::sendDefaultFeedback() {
-    auto            mainDevice  = PROTO::linuxDma->m_mainDevice;
-    auto&           formatTable = PROTO::linuxDma->m_formatTable;
+    auto            mainDevice = PROTO::linuxDma->m_mainDevice;
 
     struct wl_array deviceArr = {
         .size = sizeof(mainDevice),
@@ -383,7 +443,7 @@ void CLinuxDMABUFFeedbackResource::sendDefaultFeedback() {
     };
     m_resource->sendMainDevice(&deviceArr);
 
-    sendTranche(formatTable->m_rendererTranche);
+    sendRendererTranches();
 
     m_resource->sendDone();
 
@@ -516,7 +576,9 @@ CLinuxDMABufV1Protocol::CLinuxDMABufV1Protocol(const wl_interface* iface, const 
             });
         }
 
-        m_formatTable = makeUnique<CDMABUFFormatTable>(eglTranche, tches);
+        // the KMS device's own node where another device renders
+        const dev_t DISPLAY = devIDFromFD(Core::compositor()->m_drm.fd).value_or(0);
+        m_formatTable       = makeUnique<CDMABUFFormatTable>(eglTranche, tches, DISPLAY && !sameDRMDevice(DISPLAY, m_mainDevice) ? DISPLAY : 0);
 
         drmDevice* device = nullptr;
         if (drmGetDeviceFromDevId(m_mainDevice, 0, &device) != 0) {
@@ -561,7 +623,7 @@ void CLinuxDMABufV1Protocol::resetFormatTable() {
     LOG(Log::DEBUG, "Resetting format table");
 
     // this might be a big copy
-    auto newFormatTable = makeUnique<CDMABUFFormatTable>(m_formatTable->m_rendererTranche, m_formatTable->m_monitorTranches);
+    auto newFormatTable = makeUnique<CDMABUFFormatTable>(m_formatTable->m_rendererTranche, m_formatTable->m_monitorTranches, m_formatTable->m_wrongOrderTranche.device);
 
     // Feedback helpers must use indices from the table being sent. Keep the old
     // table alive until all replacement feedback has been queued.
@@ -658,7 +720,7 @@ void CLinuxDMABUFFeedbackResource::sendScanoutFeedback(PHLMONITOR pMonitor) {
     // prioritize scanout tranche but have renderer fallback tranche
     // also yes formats can be duped here because different tranche flags (ds and no ds)
     sendTranche(monitorTranche);
-    sendTranche(formatTable->m_rendererTranche);
+    sendRendererTranches();
 
     m_resource->sendDone();
 

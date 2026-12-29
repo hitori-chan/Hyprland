@@ -49,14 +49,19 @@ struct SDMABUFTranche {
 
 class CDMABUFFormatTable {
   public:
-    CDMABUFFormatTable(SDMABUFTranche rendererTranche, std::vector<std::pair<PHLMONITORREF, SDMABUFTranche>> tranches);
+    // displayDevice: the KMS device's node where another device renders, else 0
+    CDMABUFFormatTable(SDMABUFTranche rendererTranche, std::vector<std::pair<PHLMONITORREF, SDMABUFTranche>> tranches, dev_t displayDevice = 0);
     ~CDMABUFFormatTable() = default;
 
     Hyprutils::OS::CFileDescriptor                        m_tableFD;
     size_t                                                m_tableSize         = 0;
     bool                                                  m_skipNonKMSFormats = false;
     SDMABUFTranche                                        m_rendererTranche;
+    SDMABUFTranche                                        m_wrongOrderTranche; // the renderer's formats that only the other order of red and blue scans out
     std::vector<std::pair<PHLMONITORREF, SDMABUFTranche>> m_monitorTranches;
+
+  private:
+    bool otherOrderScansOut(const SDRMFormat& format) const;
 };
 
 class CLinuxDMABUFParamsResource {
@@ -89,6 +94,7 @@ class CLinuxDMABUFFeedbackResource {
     void                   sendDefaultFeedback();
     void                   sendScanoutFeedback(PHLMONITOR monitor);
     void                   sendTranche(SDMABUFTranche& tranche);
+    void                   sendRendererTranches();
 
     SP<CWLSurfaceResource> m_surface; // optional, for surface feedbacks
 
