@@ -471,7 +471,12 @@ void CHyprGLRenderer::preRender(PHLMONITOR pMonitor) {
     if (!hasWindows) {
         for (const auto& m : State::monitorState()->monitors()) {
             for (const auto& layer : m->m_layerSurfaceLayers) {
-                if (std::ranges::any_of(layer, [](const auto& ls) { return ls->m_layerSurface && ls->m_ruleApplicator->xray().valueOrDefault() == 1; })) {
+                if (std::ranges::any_of(layer, [&](const auto& ls) {
+                        if (!ls->m_layerSurface)
+                            return false;
+                        const auto& XRAY_RULE = ls->m_ruleApplicator->xray();
+                        return XRAY_RULE.hasValue() ? XRAY_RULE.valueOrDefault() : *PBLURXRAY && ls->m_ruleApplicator->blur().valueOrDefault();
+                    })) {
                     hasWindows = true;
                     break;
                 }

@@ -1576,7 +1576,7 @@ bool IHyprRenderer::shouldUseNewBlurOptimizations(CRenderContext& ctx, PHLLS pLa
     if (pWindow && pWindow->m_ruleApplicator->xray().hasValue() && !pWindow->m_ruleApplicator->xray().valueOrDefault())
         return false;
 
-    if (pLayer && pLayer->m_ruleApplicator->xray().valueOrDefault() == 0)
+    if (pLayer && pLayer->m_ruleApplicator->xray().hasValue() && !pLayer->m_ruleApplicator->xray().valueOrDefault())
         return false;
 
     if ((*PBLURNEWOPTIMIZE && pWindow && !pWindow->isFloating() && !pWindow->presentation().onSpecialWorkspace()) || *PBLURXRAY)
