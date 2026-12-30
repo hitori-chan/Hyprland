@@ -1091,8 +1091,9 @@ void CHyprOpenGLImpl::preparePassTarget(CRenderContext& ctx, bool readsTarget, c
 }
 
 static const std::vector<std::string> SHADER_INCLUDES = {
-    "defines.h",       "constants.h",      "cm_helpers.glsl", "rounding.glsl", "CM.glsl",         "tonemap.glsl",     "gain.glsl",     "border.glsl",      "shadow.glsl",
-    "inner_glow.glsl", "blurprepare.glsl", "blur1.glsl",      "blur2.glsl",    "blurFinish.glsl", "motion_blur.glsl", "gradient.glsl", "glassFinish.glsl", "fluidJar.glsl",
+    "defines.h",       "constants.h",      "cm_helpers.glsl", "rounding.glsl",    "CM.glsl",          "tonemap.glsl", "eetf.glsl",
+    "gain.glsl",       "border.glsl",      "shadow.glsl",     "inner_glow.glsl",  "blurprepare.glsl", "blur1.glsl",   "blur2.glsl",
+    "blurFinish.glsl", "motion_blur.glsl", "gradient.glsl",   "glassFinish.glsl", "fluidJar.glsl",
 };
 
 // order matters, see ePreparedFragmentShader

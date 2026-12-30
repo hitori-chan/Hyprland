@@ -3,6 +3,7 @@
 #extension GL_ARB_shading_language_include : enable
 #endif
 #include "constants.h"
+#include "eetf.glsl"
 
 const mat3 BT2020toLMS = mat3( //
     0.3592, -0.1922, 0.0070,   //
@@ -64,6 +65,15 @@ vec4 tonemap(vec4 color, mat3 dstXYZ, float maxLuminance, float dstMaxLuminance,
     if (maxLuminance < dstMaxLuminance * 1.01 || tonemapMode == 2)
         return vec4(clipToLuminance(color.rgb, dstXYZ, dstMaxLuminance), color[3]);
 
+    if (tonemapMode != 3) {
+        // by the brightest channel: the hue and the saturation stay, and no channel is left to clip
+        vec3  rgb        = XYZtoBT2020 * (dstXYZ * color.rgb);
+        float brightest  = max(max(rgb.r, rgb.g), rgb.b);
+        vec3  codes      = tfPQ(vec3(brightest, maxLuminance, dstMaxLuminance) / HDR_MAX_LUMINANCE);
+        float compressed = tfInvPQ(vec3(eetf(codes[0], codes[1], codes[2])))[0] * HDR_MAX_LUMINANCE;
+        return vec4(clipToLuminance(color.rgb * (compressed / max(brightest, 0.0001)), dstXYZ, dstMaxLuminance), color[3]);
+    }
+
     mat3  toLMS   = BT2020toLMS * dstXYZ;
     mat3  fromLMS = inverse(dstXYZ) * LMStoBT2020;
 
@@ -73,22 +83,13 @@ vec4 tonemap(vec4 color, mat3 dstXYZ, float maxLuminance, float dstMaxLuminance,
     float E         = pow(clamp(ICtCp[0], 0.0, 1.0), PQ_INV_M2);
     float luminance = pow((max(E - PQ_C1, 0.0)) / (PQ_C2 - PQ_C3 * E), PQ_INV_M1) * HDR_MAX_LUMINANCE;
 
-    float newLuminance;
-    if (tonemapMode == 3) {
-        // suggested by LionHeartP
-        newLuminance    = luminance;
-        float kneeRatio = clamp(dstMaxLuminance / maxLuminance, 0.5, 0.85);
-        float knee      = dstMaxLuminance * kneeRatio;
-        if (luminance > knee) {
-            float alpha  = (maxLuminance - dstMaxLuminance) / ((maxLuminance - knee) * (dstMaxLuminance - knee));
-            newLuminance = knee + (luminance - knee) / (1.0 + alpha * (luminance - knee));
-        }
-    } else {
-        float luminanceRatio = max(luminance / dstRefLuminance, 0.0);
-        float srcScale       = maxLuminance / dstRefLuminance;
-        float dstScale       = dstMaxLuminance / dstRefLuminance;
-        float v              = (dstScale * (1.0 + srcScale) - srcScale) / pow(srcScale, 2.0);
-        newLuminance         = (luminanceRatio * (1.0 + luminanceRatio * v) / (1.0 + luminanceRatio)) * dstRefLuminance;
+    // suggested by LionHeartP
+    float newLuminance = luminance;
+    float kneeRatio    = clamp(dstMaxLuminance / maxLuminance, 0.5, 0.85);
+    float knee         = dstMaxLuminance * kneeRatio;
+    if (luminance > knee) {
+        float alpha  = (maxLuminance - dstMaxLuminance) / ((maxLuminance - knee) * (dstMaxLuminance - knee));
+        newLuminance = knee + (luminance - knee) / (1.0 + alpha * (luminance - knee));
     }
 
     E        = pow(clamp(newLuminance / HDR_MAX_LUMINANCE, 0.0, 1.0), PQ_M1);
