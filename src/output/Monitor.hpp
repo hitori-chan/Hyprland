@@ -467,8 +467,12 @@ namespace Monitor {
         bool                                                        gammaRampsInUse();
 
         std::optional<NColorManagement::PImageDescription>          getFSImageDescription();
-        std::optional<NColorManagement::PImageDescription>          getAutoHDRImageDescription(const SP<CWLSurfaceResource>& surface);
+        NColorManagement::PImageDescription                         getPreferredImageDescription(const SP<CWLSurfaceResource>& surface);
+        NColorManagement::PImageDescription                         getOfferedImageDescription(); // the output's, as clients see it
+        int                                                         autoHDRMode();                // render:cm_auto_hdr, its auto resolved for this monitor
         NCMType::eCMType                                            getAutoHDRType();
+        bool                                                        offersHDR();
+        bool                                                        saysHDR(); // to clients, of the output itself
         bool                                                        prefersHDRFor(PHLWINDOW window);
 
         NColorManagement::SPCPRimaries                              getMasteringPrimaries();
@@ -486,7 +490,8 @@ namespace Monitor {
         bool                                m_enabled = false;
         std::optional<bool>                 m_autoHDRFormatRefused; // the depth the output refused autoHDRFormat() (true 10 bits), not tried again until it wants the other
 
-        NColorManagement::PImageDescription m_imageDescription = NColorManagement::CImageDescription::from(NColorManagement::SImageDescription{});
+        NColorManagement::PImageDescription m_imageDescription     = NColorManagement::CImageDescription::from(NColorManagement::SImageDescription{});
+        NColorManagement::PImageDescription m_ruleImageDescription = m_imageDescription; // the rule's own, while auto HDR holds the output
 
         bool                                m_blurFBDirty        = true;
         bool                                m_blurFBShouldRender = false;

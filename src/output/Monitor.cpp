@@ -599,8 +599,10 @@ void CMonitor::applyCMType(NCMType::eCMType cmType, NTransferFunction::eTF cmSdr
     // gets the same PQ either way: black at the panel's (sdr_min_luminance 0, not SDR's 0.2: a grey film) and white at the
     // HDR description's reference (203, where the driver puts the brightness), not SDR's 80 (SDR at 40 % of it)
     const bool AUTO_HDR = inAutoHDR();
-    m_sdrMinLuminance   = AUTO_HDR ? 0.F : m_activeMonitorRule.m_sdrMinLuminance;
-    m_sdrMaxLuminance   = AUTO_HDR ? sc<int>(m_imageDescription->value().getTFRefLuminance()) : m_activeMonitorRule.m_sdrMaxLuminance;
+    if (!AUTO_HDR)
+        m_ruleImageDescription = m_imageDescription;
+    m_sdrMinLuminance = AUTO_HDR ? 0.F : m_activeMonitorRule.m_sdrMinLuminance;
+    m_sdrMaxLuminance = AUTO_HDR ? sc<int>(m_imageDescription->value().getTFRefLuminance()) : m_activeMonitorRule.m_sdrMaxLuminance;
 
     if (oldImageDescription != m_imageDescription)
         onImageDescriptionChanged();
@@ -2644,30 +2646,59 @@ std::optional<NColorManagement::PImageDescription> CMonitor::getFSImageDescripti
     return SURF ? SURF->m_colorManagement->imageDescriptionPtr() : getDefaultImageDescription();
 }
 
-// the HDR description auto HDR would switch to, offered to the fullscreen surface so it can trigger the switch
-std::optional<NColorManagement::PImageDescription> CMonitor::getAutoHDRImageDescription(const SP<CWLSurfaceResource>& surface) {
+// the fullscreen surface is offered the HDR description auto HDR would switch to, so it can trigger the switch; the others
+// keep the rule's while the output is in HDR for it
+NColorManagement::PImageDescription CMonitor::getPreferredImageDescription(const SP<CWLSurfaceResource>& surface) {
     const auto FS_WINDOW = Fullscreen::controller()->getFullscreenWindow(m_self.lock());
-    if (!FS_WINDOW || FS_WINDOW->wlSurface()->resource() != surface || !prefersHDRFor(FS_WINDOW))
-        return {};
+    if (FS_WINDOW && FS_WINDOW->wlSurface()->resource() == surface)
+        return prefersHDRFor(FS_WINDOW) ? getHDRImageDescription(getAutoHDRType()) : m_imageDescription;
 
-    return getHDRImageDescription(getAutoHDRType());
+    return inAutoHDR() ? m_ruleImageDescription : m_imageDescription;
 }
 
-// true when cm_auto_hdr is prefer_hdr or prefer_hdredid and the auto HDR description may be the window's preferred one. window is this monitor's fullscreen window
-bool CMonitor::prefersHDRFor(PHLWINDOW window) {
+// Its range ends just above the white: that is all the headroom the SDR mode has, and what a browser maps a windowed page's
+// HDR images to; nor does the brightness move it.
+NColorManagement::PImageDescription CMonitor::getOfferedImageDescription() {
+    if (!saysHDR() || inAutoHDR())
+        return m_imageDescription;
+
+    return CImageDescription::from(withoutHeadroom(getHDRImageDescription(getAutoHDRType())->value()));
+}
+
+int CMonitor::autoHDRMode() {
     static const auto PAUTOHDR = CConfigValue<Config::INTEGER>("render:cm_auto_hdr");
 
-    if (!window || *PAUTOHDR < 3 || !supportsHDR() || !m_activeMonitorRule.m_iccFile.empty() || m_cmType == NCMType::CM_HDR || m_cmType == NCMType::CM_HDR_EDID)
-        return false;
+    return *PAUTOHDR >= 0 ? *PAUTOHDR : m_name.starts_with("eDP") ? 3 : 1;
+}
 
-    return !window->m_ruleApplicator->noAutoHDR().valueOrDefault();
+// true when cm_auto_hdr is prefer_hdr or prefer_hdredid and the rule is SDR
+bool CMonitor::offersHDR() {
+    return autoHDRMode() >= 3 && supportsHDR() && m_activeMonitorRule.m_iccFile.empty() && m_cmType != NCMType::CM_HDR && m_cmType != NCMType::CM_HDR_EDID;
+}
+
+// Offering HDR, the output says so while it is still in SDR, or no page asks for an HDR stream (a browser's dynamic-range
+// follows this description, its buffers the surface's preferred one). Said at all times, a browser fetches HDR streams for
+// windowed pages too, maps them to SDR darker than the SDR stream is, and draws each page in sRGB first: auto says it while
+// a window that may have HDR is fullscreen, prefer_* always.
+bool CMonitor::saysHDR() {
+    static const auto PAUTOHDR = CConfigValue<Config::INTEGER>("render:cm_auto_hdr");
+
+    if (!offersHDR() || *PAUTOHDR >= 0)
+        return offersHDR();
+
+    const auto FS_WINDOW = Fullscreen::controller()->getFullscreenWindow(m_self.lock());
+    return FS_WINDOW && !FS_WINDOW->m_ruleApplicator->noAutoHDR().valueOrDefault();
+}
+
+// true when the auto HDR description may be the window's preferred one. window is this monitor's fullscreen window
+bool CMonitor::prefersHDRFor(PHLWINDOW window) {
+    return window && offersHDR() && !window->m_ruleApplicator->noAutoHDR().valueOrDefault() && !m_colorController->offerEnded(window);
 }
 
 // CM type auto HDR switches to, EDID primaries for hdredid and prefer_hdredid
 NCMType::eCMType CMonitor::getAutoHDRType() {
-    static const auto PAUTOHDR = CConfigValue<Config::INTEGER>("render:cm_auto_hdr");
-
-    return *PAUTOHDR == 2 || *PAUTOHDR == 4 ? NCMType::CM_HDR_EDID : NCMType::CM_HDR;
+    const auto MODE = autoHDRMode();
+    return MODE == 2 || MODE == 4 ? NCMType::CM_HDR_EDID : NCMType::CM_HDR;
 }
 
 NColorManagement::SPCPRimaries CMonitor::getMasteringPrimaries() {

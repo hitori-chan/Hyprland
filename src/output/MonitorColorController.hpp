@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../desktop/DesktopTypes.hpp"
+#include "HDROffer.hpp"
 
 #include <cstdint>
 
@@ -23,6 +24,9 @@ namespace Monitor {
 
         bool noShaderCTM() const;
 
+        // the window showed SDR alone in the HDR it was offered: offered no more until it leaves fullscreen
+        bool offerEnded(const PHLWINDOW& window) const;
+
       private:
         void         applyAutoHDR(bool wantHDR, bool configuredHDR);
 
@@ -33,6 +37,9 @@ namespace Monitor {
         PHLWINDOWREF m_previousCTMWindow; // the window the CTM was last set for: the fullscreen one, or an underlay's
         bool         m_previousFSVideo = false;
         PHLWINDOWREF m_autoHDRWindow;
+        CHDROffer    m_offer;
+        PHLWINDOWREF m_offerWindow;
+        bool         m_saysHDR                = false; // as last told to clients
         bool         m_needsHDRupdate         = false;
         bool         m_hdrMetadataFromSurface = false;
         PHLWINDOWREF m_hdrMetadataWindow;

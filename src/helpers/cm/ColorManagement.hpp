@@ -300,6 +300,9 @@ namespace NColorManagement {
 
         float getContentMaxLuminance(float fallback) const;
 
+        // how far above its reference white the content goes, in its own nits, as far as it says; 0 when it stays at the white
+        float peakAboveWhite() const;
+
         float getTFMinLuminance(float sdrMinLuminance = -1.0f) const {
             if (tfRange)
                 return tfRange->min;
@@ -413,6 +416,9 @@ namespace NColorManagement {
     CHyprColor        convertColor(const CHyprColor& color, PImageDescription srcDesc, PImageDescription dstDesc, const Render::SCMSettings& settings);
 
     PImageDescription getDefaultImageDescription();
+
+    // the same description with a range that ends just above its white: HDR, with no headroom to use
+    SImageDescription withoutHeadroom(SImageDescription desc);
 
     // maps a source's black onto dstMin and its reference white onto dstRef, returns where the source's max lands (nits)
     float             mapBlackAndRefWhite(float srcMin, float srcMax, float srcRef, float dstMin, float dstRef);

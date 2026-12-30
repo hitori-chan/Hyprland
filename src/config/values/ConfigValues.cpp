@@ -697,8 +697,10 @@ std::vector<SP<IValue>> Values::getConfigValues() {
                 {.min = 0, .max = 2, .map = OptionMap{{"disable", 0}, {"enable", 1}, {"auto", 2}}}),
         MS<Bool>("render:cm_enabled", "Enable Color Management pipelines (requires restart to fully take effect)", true),
         MS<Bool>("render:send_content_type", "Report content type to allow monitor profile autoswitch", true),
-        MS<Int>("render:cm_auto_hdr", "Auto-switch to hdr mode when fullscreen app is in hdr. 3, 4 (prefer_*) also make hdr the app's preferred description", 1,
-                {.min = 0, .max = 4, .map = OptionMap{{"disable", 0}, {"hdr", 1}, {"hdredid", 2}, {"prefer_hdr", 3}, {"prefer_hdredid", 4}}}),
+        MS<Int>("render:cm_auto_hdr",
+                "Auto-switch to hdr mode when fullscreen app is in hdr. 3, 4 (prefer_*) also tell clients that the output does hdr, and make it the fullscreen app's preferred "
+                "description. -1 (auto) is 3 on the built-in panel (eDP), its output said to do hdr only while an app is fullscreen, and 1 elsewhere",
+                -1, {.min = -1, .max = 4, .map = OptionMap{{"auto", -1}, {"disable", 0}, {"hdr", 1}, {"hdredid", 2}, {"prefer_hdr", 3}, {"prefer_hdredid", 4}}}),
         MS<Bool>("render:new_render_scheduling", "enable new render scheduling, which should improve FPS on underpowered devices.", false),
         MS<Bool>("render:async_commit", "Submit eligible output commits asynchronously.", false),
         MS<Int>("render:non_shader_cm", "Enable CM without shader.", 3, {.min = 0, .max = 3, .map = OptionMap{{"disable", 0}, {"always", 1}, {"ondemand", 2}, {"ignore", 3}}}),

@@ -185,6 +185,45 @@ float NColorManagement::SImageDescription::getContentMaxLuminance(float fallback
     return fallback;
 }
 
+// PQ, HLG and Windows scRGB go above the white by their transfer function; any other (extended sRGB, extended linear, a
+// power curve) when the luminance range it declares does
+static bool encodesAboveWhite(const SImageDescription& desc) {
+    switch (desc.transferFunction) {
+        case CM_TRANSFER_FUNCTION_ST2084_PQ:
+        case CM_TRANSFER_FUNCTION_HLG: return true;
+        case CM_TRANSFER_FUNCTION_EXT_LINEAR:
+            if (desc.isWindows || desc.primariesNamed == CM_PRIMARIES_SRGB)
+                return true;
+            break;
+        default: break;
+    }
+    return desc.luminances.max > desc.luminances.reference;
+}
+
+// The content's peak where it declares one above its white, else its mastering display's, else the range it declares. A
+// peak at the white says nothing alone (Chromium 158 set MaxCLL 203 over a 203 reference for an HDR video and an SDR page
+// alike, the range to 1000); with the range at the white as well it says SDR (Chromium 159's SDR page). PQ's range is
+// always 10000 here (the protocol's rule), so it is read as the client gave it. Nothing declared: all PQ has.
+float NColorManagement::SImageDescription::peakAboveWhite() const {
+    if (!encodesAboveWhite(*this))
+        return 0;
+
+    const bool GIVEN = transferFunction == CM_TRANSFER_FUNCTION_ST2084_PQ && pqDeclaredMax > 0;
+    for (const auto DECLARED : {maxCLL, masteringLuminances.max, GIVEN ? pqDeclaredMax : luminances.max}) {
+        if (DECLARED > luminances.reference)
+            return DECLARED;
+    }
+    return GIVEN ? 0 : HDR_MAX_LUMINANCE;
+}
+
+SImageDescription NColorManagement::withoutHeadroom(SImageDescription desc) {
+    desc.luminances.max          = desc.luminances.reference + 1;
+    desc.masteringLuminances.max = desc.luminances.max;
+    desc.maxCLL                  = 0;
+    desc.maxFALL                 = 0;
+    return desc;
+}
+
 std::optional<Mat3x3> NColorManagement::rgbToXYZFromPrimaries(SPCPRimaries pr) {
     const auto R = Hyprgraphics::xy2xyz(pr.red);
     const auto G = Hyprgraphics::xy2xyz(pr.green);

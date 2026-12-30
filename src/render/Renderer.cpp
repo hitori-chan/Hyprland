@@ -2157,8 +2157,12 @@ SCMSettings IHyprRenderer::getCMSettings(CRenderContext& ctx, const NColorManage
     const bool  needsTonemap = scaledMaxLuminance >= dstMaxLuminance * 1.01;
 
     // map black and reference white to the output. Linear work buffers start at 0, use the black level of the final output there
-    const bool  IS_BT1886  = srcTF == NColorManagement::CM_TRANSFER_FUNCTION_BT1886;
-    const bool  MAP_BLACK  = !needsSDRmod && (IS_BT1886 || srcTF == NColorManagement::CM_TRANSFER_FUNCTION_SRGB || srcTF == NColorManagement::CM_TRANSFER_FUNCTION_GAMMA22);
+    const bool IS_BT1886 = srcTF == NColorManagement::CM_TRANSFER_FUNCTION_BT1886;
+    // SDR content in PQ (a browser's, offered HDR) on an SDR output gets back the codes it had in SDR
+    const bool IS_SDR_PQ = srcTF == NColorManagement::CM_TRANSFER_FUNCTION_ST2084_PQ && imageDescription->value().peakAboveWhite() == 0 &&
+        (DST_TF == NColorManagement::CM_TRANSFER_FUNCTION_SRGB || DST_TF == NColorManagement::CM_TRANSFER_FUNCTION_GAMMA22);
+    const bool MAP_BLACK =
+        !needsSDRmod && (IS_BT1886 || IS_SDR_PQ || srcTF == NColorManagement::CM_TRANSFER_FUNCTION_SRGB || srcTF == NColorManagement::CM_TRANSFER_FUNCTION_GAMMA22);
     const auto  BLACK_DESC = MAP_BLACK && targetImageDescription->value().transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_EXT_LINEAR ?
         ctx.m_data.pMonitor->m_imageDescription :
         targetImageDescription;

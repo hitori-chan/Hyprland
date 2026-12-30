@@ -106,14 +106,16 @@ bool CMonitorColorController::noShaderCTM() const {
     return m_noShaderCTM;
 }
 
+bool CMonitorColorController::offerEnded(const PHLWINDOW& window) const {
+    return m_offer.ended() && m_offerWindow == window;
+}
+
 void CMonitorColorController::applyAutoHDR(bool wantHDR, bool configuredHDR) {
-    const auto  pMonitor = m_monitor->m_self.lock();
+    const auto pMonitor = m_monitor->m_self.lock();
 
-    static auto PAUTOHDR = CConfigValue<Config::INTEGER>("render:cm_auto_hdr");
-
-    const auto  DESC_TF     = pMonitor->m_imageDescription->value().transferFunction;
-    const bool  DESC_IS_HDR = DESC_TF == CM_TRANSFER_FUNCTION_ST2084_PQ || DESC_TF == CM_TRANSFER_FUNCTION_EXT_LINEAR;
-    if (!*PAUTOHDR || DESC_IS_HDR == wantHDR || (DESC_IS_HDR && configuredHDR))
+    const auto DESC_TF     = pMonitor->m_imageDescription->value().transferFunction;
+    const bool DESC_IS_HDR = DESC_TF == CM_TRANSFER_FUNCTION_ST2084_PQ || DESC_TF == CM_TRANSFER_FUNCTION_EXT_LINEAR;
+    if (!pMonitor->autoHDRMode() || DESC_IS_HDR == wantHDR || (DESC_IS_HDR && configuredHDR))
         return;
 
     const auto targetCM = wantHDR ? pMonitor->getAutoHDRType() : pMonitor->m_cmType;
@@ -126,18 +128,24 @@ void CMonitorColorController::apply() {
     const auto  pMonitor = m_monitor->m_self.lock();
 
     static auto PCT        = CConfigValue<Config::BOOL>("render:send_content_type");
-    static auto PAUTOHDR   = CConfigValue<Config::INTEGER>("render:cm_auto_hdr");
     static auto PNONSHADER = CConfigValue<Config::INTEGER>("render:non_shader_cm");
     static auto PNSINTEROP = CConfigValue<Config::INTEGER>("render:non_shader_cm_interop");
 
     const bool  configuredHDR = (pMonitor->m_cmType == NCMType::CM_HDR_EDID || pMonitor->m_cmType == NCMType::CM_HDR);
-    const bool  canAutoHDR    = *PAUTOHDR && pMonitor->m_activeMonitorRule.m_iccFile.empty();
+    const bool  canAutoHDR    = pMonitor->autoHDRMode() && pMonitor->m_activeMonitorRule.m_iccFile.empty();
+    const bool  offersHDR     = pMonitor->offersHDR();
     bool        wantHDR       = configuredHDR;
 
     const auto  FULLSCREEN_WORKSPACE = pMonitor->getCurrentWorkspace();
     const auto  FULLSCREEN_WINDOW    = Fullscreen::controller()->getPresentedFullscreenModes(FULLSCREEN_WORKSPACE).internal == Fullscreen::FSMODE_FULLSCREEN ?
         Fullscreen::controller()->getPresentedFullscreenWindow(FULLSCREEN_WORKSPACE) :
         nullptr;
+
+    // an offer lasts as long as its window is fullscreen, another workspace shown meanwhile included
+    if (!offersHDR || (FULLSCREEN_WINDOW && m_offerWindow != FULLSCREEN_WINDOW) || !Fullscreen::controller()->isFullscreen(m_offerWindow.lock(), Fullscreen::FSMODE_FULLSCREEN)) {
+        m_offer.reset();
+        m_offerWindow = FULLSCREEN_WINDOW;
+    }
 
     if (pMonitor->supportsHDR()) {
         // HDR metadata determined by
@@ -153,11 +161,16 @@ void CMonitorColorController::apply() {
         if (FULLSCREEN_WINDOW) {
             // we have a surface with image description
             if (SURF_HAS_CM) {
-                const bool surfaceIsHDR = SURF->m_colorManagement->isHDR();
-                wantHDR                 = configuredHDR || (canAutoHDR && surfaceIsHDR);
+                bool surfaceIsHDR = SURF->m_colorManagement->isHDR();
+                // offered HDR, a client draws SDR content in it too: that stays on the SDR output
+                if (surfaceIsHDR && offersHDR) {
+                    m_offer.picture(SURF->m_colorManagement->imageDescription().peakAboveWhite() > 0, Time::steadyNow());
+                    surfaceIsHDR = m_offer.taken();
+                }
+                wantHDR = configuredHDR || (canAutoHDR && surfaceIsHDR);
                 if (FULLSCREEN_WINDOW && FULLSCREEN_WINDOW->m_ruleApplicator->noAutoHDR().valueOrDefault())
                     wantHDR = configuredHDR;
-                if (SURF_HDR_PASSTHROUGH && !pMonitor->m_lastScanout.expired()) {
+                if (SURF_HDR_PASSTHROUGH && wantHDR && !pMonitor->m_lastScanout.expired()) {
                     // DS HDR
                     // switch the monitor description now, otherwise the first composited frame after DS is rendered as sdr
                     applyAutoHDR(wantHDR, configuredHDR);
@@ -302,6 +315,11 @@ void CMonitorColorController::apply() {
 
     // the fullscreen surface's preferred description depends on prefersHDRFor(), see getPreferredImageDescription()
     if (PROTO::colorManagement) {
+        if (const bool SAYS_HDR = pMonitor->saysHDR(); SAYS_HDR != m_saysHDR) {
+            m_saysHDR = SAYS_HDR;
+            PROTO::colorManagement->onMonitorImageDescriptionChanged(pMonitor);
+        }
+
         const auto AUTO_HDR_WINDOW = pMonitor->prefersHDRFor(FULLSCREEN_WINDOW) ? FULLSCREEN_WINDOW : nullptr;
         if (AUTO_HDR_WINDOW != m_autoHDRWindow) {
             m_autoHDRWindow = AUTO_HDR_WINDOW;
