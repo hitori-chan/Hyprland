@@ -270,6 +270,8 @@ namespace Desktop::View {
         SP<CWLSurfaceResource>     getUnderlayResource() const;        // the one YCbCr layer of an opaque tree, with render:underlay
         SP<CWLSurfaceResource>     getContentUnderlayResource() const; // its largest opaque RGB dmabuf layer, with render:underlay 2
         SP<CWLSurfaceResource>     getWindowedVideoResource() const;   // its one opaque YCbCr layer, with render:underlay 2
+        bool                       contentOpaque(SP<CWLSurfaceResource> surface) const;
+        SP<CWLSurfaceResource>     soleLayer() const;
         std::optional<Vector2D>    calculateExpression(const Math::SExpressionVec2& expr);
         std::optional<Vector2D>    minSize();
         std::optional<Vector2D>    maxSize();

@@ -536,7 +536,7 @@ bool CMonitor::prepareUnderlay(bool commit) {
     m_underlay.placement = *PLACEMENT;
 
     // a window's content not declared opaque all over: that part composited over it, the hole the rest
-    const auto COMPOSITED = CANDIDATE.video ? CRegion{} : underlayComposited(PVIDEO, *PLACEMENT);
+    const auto COMPOSITED = CANDIDATE.video || PCANDIDATE->contentOpaque(PVIDEO) ? CRegion{} : underlayComposited(PVIDEO, *PLACEMENT);
     if (!pixman_region32_equal(COMPOSITED.pixman(), m_underlay.composited.pixman())) {
         m_underlay.composited = COMPOSITED;
         m_damage.damageEntire();
@@ -627,7 +627,7 @@ bool CMonitor::commitUnderlay(std::optional<CDamageRing::CTransaction> damage) {
     m_colorController->apply();
 
     // the video is not drawn, so its frame and feedback go out here, as in a direct scan-out
-    PVIDEO->presentFeedback(Time::steadyNow(), m_self.lock());
+    presentScanout(PVIDEO, Time::steadyNow(), false);
 
     COutputCommitCoordinator::SFrame frame{
         .kind             = COutputCommitCoordinator::FRAME_UNDERLAY,
@@ -686,17 +686,18 @@ void CMonitor::sendSkippedFrameEvents() {
 
     // a direct scan-out's: the surface's frame events and feedback, as attemptDirectScanout() answered them at once
     if (const auto SCANOUT = m_skippedFrame.scanout.lock(); SCANOUT) {
-        SCANOUT->presentFeedback(NOW, m_self.lock());
+        presentScanout(SCANOUT, NOW, true);
         if (const auto MAIN = m_skippedFrame.scanoutMain.lock(); MAIN)
             MAIN->frame(NOW);
         PROTO::presentation->tagQueued(m_self.lock(), 0, m_tearingState.activelyTearing, m_vrrActive);
     }
 
-    // an underlay's: the video's feedback, every client's frame events
+    // an underlay's: the video's feedback and its containers' frame events, as commitUnderlay() answers them; every
+    // client's frame events
     if (m_skippedFrame.underlay) {
         const auto PVIDEO = m_underlay.surface.lock();
         if (PVIDEO && m_underlay.entered)
-            PVIDEO->presentFeedback(NOW, m_self.lock());
+            presentScanout(PVIDEO, NOW, false);
 
         if (m_activeWorkspace)
             Render::renderer()->sendFrameEventsToWorkspace(m_self.lock(), m_activeWorkspace, NOW);

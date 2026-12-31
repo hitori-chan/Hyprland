@@ -1141,6 +1141,33 @@ bool CWindow::priorityFocus() {
     return !m_backend->isX11() && CAsyncDialogBox::isPriorityDialogBox(m_backend->pid());
 }
 
+// the one layer of the window's picture: from the main surface down, while a surface has a single subsurface with content,
+// above it and at its origin. One without content (no buffer committed yet, as Firefox's spare one) hides nothing. Firefox's
+// native compositor nests it: the page over an empty container over GTK's toplevel. Nullptr when two have content
+SP<CWLSurfaceResource> CWindow::soleLayer() const {
+    auto surf = m_wlSurface->resource();
+    while (surf->hasVisibleSubsurface()) {
+        SP<CWLSurfaceResource> layer;
+        for (auto const& subsurf : surf->m_subsurfaces) {
+            if (!subsurf || !subsurf->m_surface)
+                continue;
+
+            const auto& candidate = subsurf->m_surface;
+            if (candidate->m_current.size.x <= 0 || candidate->m_current.size.y <= 0)
+                continue;
+
+            if (layer || subsurf->m_zIndex < 0 || subsurf->m_position != Vector2D{})
+                return nullptr;
+
+            layer = candidate.lock();
+        }
+
+        surf = layer;
+    }
+
+    return surf;
+}
+
 SP<CWLSurfaceResource> CWindow::getSolitaryResource() const {
     if (!m_wlSurface || !m_wlSurface->resource())
         return nullptr;
@@ -1155,25 +1182,9 @@ SP<CWLSurfaceResource> CWindow::getSolitaryResource() const {
     if (res->m_subsurfaces.empty() || !res->hasVisibleSubsurface())
         return res;
 
-    // the one subsurface with content: one with none (no buffer committed yet, as Firefox's spare one) hides nothing
-    SP<CWLSurfaceResource> surf;
-    for (auto const& subsurf : res->m_subsurfaces) {
-        if (!subsurf || !subsurf->m_surface)
-            continue;
-
-        const auto& candidate = subsurf->m_surface;
-        if (candidate->m_current.size.x <= 0 || candidate->m_current.size.y <= 0)
-            continue;
-
-        // two with content, or one under the main surface, cannot result in a solitary resource
-        if (surf || subsurf->m_zIndex < 0)
-            return nullptr;
-
-        surf = candidate.lock();
-    }
-
     // check if the subsurface covers the main surface
-    if (!surf || surf->m_subsurfaces.size() != 0 || surf->extends() != res->extends() || !surf->fullyOpaque())
+    const auto surf = soleLayer();
+    if (!surf || surf->m_subsurfaces.size() != 0 || surf->extends() != res->extends() || !contentOpaque(surf))
         return nullptr;
 
     return surf;
@@ -1292,6 +1303,18 @@ static bool opaqueForUnderlay(SP<CWLSurfaceResource> s) {
     return rest * 32 <= SIZE.x * SIZE.y;
 }
 
+// a layer of the window hides all under it: by its buffer or its own opaque region. Or its window is opaque by the opaque
+// rule and by its main surface's region, the layer alone not saying so: Firefox's native compositor commits the page in a
+// format with alpha and no region. A client that is translucent leaves its main surface's region empty, rule or not. The
+// window's one layer only: of several, the upper is see-through where the lower shows (a video's controls)
+bool CWindow::contentOpaque(SP<CWLSurfaceResource> surface) const {
+    if (surface->fullyOpaque())
+        return true;
+
+    const auto RES = m_wlSurface ? m_wlSurface->resource() : nullptr;
+    return RES && surface != RES && m_ruleApplicator->opaque().valueOrDefault() && opaqueForUnderlay(RES) && surface == soleLayer();
+}
+
 SP<CWLSurfaceResource> CWindow::getContentUnderlayResource() const {
     static auto PUNDERLAY = CConfigValue<Config::INTEGER>("render:underlay");
 
@@ -1302,7 +1325,7 @@ SP<CWLSurfaceResource> CWindow::getContentUnderlayResource() const {
     SP<CWLSurfaceResource> content;
     double                 area = 0;
     RES->breadthfirst(
-        [&content, &area](SP<CWLSurfaceResource> s, const Vector2D& offset, void* data) {
+        [this, &content, &area](SP<CWLSurfaceResource> s, const Vector2D& offset, void* data) {
             if (!s->m_current.texture || !s->m_current.buffer || !s->m_current.texture->isDMA())
                 return;
 
@@ -1311,7 +1334,7 @@ SP<CWLSurfaceResource> CWindow::getContentUnderlayResource() const {
                 return;
 
             const auto ATTRS = s->m_current.buffer->dmabuf();
-            if (!ATTRS.success || NFormatUtils::isFormatYUV(ATTRS.format) || !opaqueForUnderlay(s))
+            if (!ATTRS.success || NFormatUtils::isFormatYUV(ATTRS.format) || (!opaqueForUnderlay(s) && !contentOpaque(s)))
                 return;
 
             content = s;

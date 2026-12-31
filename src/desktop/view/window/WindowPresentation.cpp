@@ -254,7 +254,7 @@ bool CWindowPresentation::opaque(const Render::SWindowRenderPresentation& presen
     if (m_window.backend().isX11())
         return solitaryResource->m_current.texture->m_opaque;
 
-    return solitaryResource->fullyOpaque();
+    return m_window.contentOpaque(solitaryResource);
 }
 
 Render::SWindowRenderPresentation CWindowPresentation::renderPresentation() const {

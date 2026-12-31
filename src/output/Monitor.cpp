@@ -2061,6 +2061,25 @@ uint16_t CMonitor::isDSBlocked(bool full) {
     return reasons;
 }
 
+// frame events and feedback for a surface on the plane, and frame events for the layers it is nested in below the window's
+// main surface. hides: a direct scan-out, which shows none of them, so their feedback is discarded, as the composite's of
+// what is hidden. Over an underlay they are drawn: their feedback waits for the frame that draws them. One time for all of
+// them: Firefox takes a callback of its container and one of its page's layer for a single refresh by their equal times
+void CMonitor::presentScanout(SP<CWLSurfaceResource> surface, const Time::steady_tp& when, bool hides) {
+    const auto PARENT = [](const SP<CWLSurfaceResource>& s) -> SP<CWLSurfaceResource> {
+        const auto SUBSURFACE = s->m_role->role() == SURFACE_ROLE_SUBSURFACE ? sc<CSubsurfaceRole*>(s->m_role.get())->m_subsurface.lock() : nullptr;
+        return SUBSURFACE ? SUBSURFACE->m_parent.lock() : nullptr;
+    };
+
+    surface->presentFeedback(when, m_self.lock());
+    for (auto s = PARENT(surface); s && s->m_role->role() == SURFACE_ROLE_SUBSURFACE; s = PARENT(s)) {
+        if (hides)
+            s->presentFeedback(when, m_self.lock(), true);
+        else
+            s->frame(when);
+    }
+}
+
 bool CMonitor::attemptDirectScanout() {
     static const auto PSAME     = CConfigValue<Config::BOOL>("debug:ds_handle_same_buffer");
     static const auto PSAMEFIFO = CConfigValue<Config::BOOL>("debug:ds_handle_same_buffer_fifo");
@@ -2173,7 +2192,7 @@ bool CMonitor::attemptDirectScanout() {
         return false;
     }
 
-    PSURFACE->presentFeedback(Time::steadyNow(), m_self.lock());
+    presentScanout(PSURFACE, Time::steadyNow(), true);
     if (!PSOLITARY) // a video client may wait for frames on its main surface
         PCANDIDATE->wlSurface()->resource()->frame(Time::steadyNow());
 

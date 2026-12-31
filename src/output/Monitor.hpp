@@ -399,6 +399,7 @@ namespace Monitor {
         bool     commitUnderlay(std::optional<CDamageRing::CTransaction> damage); // after it: the video on the primary, the frame over it
         void     leaveUnderlay();                                                 // the overlay goes off with the next commit
         void     underlayFailed();
+        void     presentScanout(SP<CWLSurfaceResource> surface, const Time::steady_tp& when, bool hides); // the answers to a surface on a plane
         void     scheduleSkippedFrameEvents(); // a frame that flipped nothing (m_skippedFrame says whose): its answers at the refresh
         void     sendSkippedFrameEvents();
         bool     isMultiGPU();
