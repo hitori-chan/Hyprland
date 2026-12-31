@@ -2323,6 +2323,12 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
             pMonitor->handleDSleave();
     }
 
+    // the composite puts the primary plane back in the output's own pixels: after a placed scan-out or an underlay that
+    // flip moves the plane, and the kernel takes an async flip that changes the primary's framebuffer alone. Not torn
+    // then, though still a frame of the tearing run (busy until its flip)
+    if (shouldTear && pMonitor->m_output->state->state().bufferPlacement != Aquamarine::COutputState::SBufferPlacement{})
+        pMonitor->m_output->state->setPresentationMode(Aquamarine::eOutputPresentationMode::AQ_OUTPUT_PRESENTATION_VSYNC);
+
     Event::bus()->m_events.render.pre.emit(pMonitor);
 
     const auto NOW = Time::steadyNow();

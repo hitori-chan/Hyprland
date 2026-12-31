@@ -2006,9 +2006,10 @@ uint16_t CMonitor::isDSBlocked(bool full) {
     }
 
     const bool VIDEO     = !PSOLITARY;
-    const auto PLACEMENT = VIDEO ? videoPlacement(PCANDIDATE, PSURFACE) : std::optional{Aquamarine::COutputState::SBufferPlacement{}};
+    const auto PLACEMENT = VIDEO ? videoPlacement(PCANDIDATE, PSURFACE) : solitaryPlacement(PCANDIDATE, PSURFACE);
+    const bool PLACED    = VIDEO || (PLACEMENT && *PLACEMENT != Aquamarine::COutputState::SBufferPlacement{});
 
-    if (!PLACEMENT || (!VIDEO && (PSURFACE->m_current.bufferSize != m_pixelSize || PSURFACE->m_current.transform != m_transform))) {
+    if (!PLACEMENT) {
         reasons |= DS_BLOCK_TRANSFORM;
         if (!full)
             return reasons;
@@ -2016,7 +2017,7 @@ uint16_t CMonitor::isDSBlocked(bool full) {
 
     // we can't scanout shm buffers, nor place a buffer the mgpu blit copies
     const auto params = PSURFACE->m_current.buffer->dmabuf();
-    if (!params.success || !PSURFACE->m_current.texture->isDMA() /* dmabuf */ || (VIDEO && isMultiGPU())) {
+    if (!params.success || !PSURFACE->m_current.texture->isDMA() /* dmabuf */ || (PLACED && isMultiGPU())) {
         reasons |= DS_BLOCK_DMA;
         if (!full)
             return reasons;
@@ -2080,6 +2081,29 @@ void CMonitor::presentScanout(SP<CWLSurfaceResource> surface, const Time::steady
     }
 }
 
+std::optional<Aquamarine::COutputState::SBufferPlacement> CMonitor::solitaryPlacement(PHLWINDOW window, SP<CWLSurfaceResource> surface) {
+    // a buffer in the output's own pixels, shown whole, needs none. A part of one is told only where nothing is turned:
+    // the source is in the surface's coordinates, and a plane neither rotates nor flips here anyway
+    const auto& STATE     = surface->m_current;
+    const auto  BUFFERBOX = CBox{{}, STATE.bufferSize};
+    const bool  UPRIGHT   = m_transform == WL_OUTPUT_TRANSFORM_NORMAL && STATE.transform == WL_OUTPUT_TRANSFORM_NORMAL;
+    const bool  CROPPED   = UPRIGHT && STATE.viewport.hasSource && STATE.viewport.source.copy().scale(STATE.scale).intersection(BUFFERBOX) != BUFFERBOX;
+    if (STATE.bufferSize == m_pixelSize && STATE.transform == m_transform && !CROPPED)
+        return Aquamarine::COutputState::SBufferPlacement{};
+
+    static auto PXWLUSENN = CConfigValue<Config::BOOL>("xwayland:use_nearest_neighbor");
+
+    // another size, as a game's below the output's: the plane scales it if the window is the whole output. Its filter is
+    // not nearest neighbor. An X11 window's box is the window's whatever its buffer: one that still holds the buffer
+    // from before it went fullscreen is drawn centred, not stretched
+    const auto BOX = window->wlSurface()->getSurfaceBoxGlobal();
+    if (!BOX || *BOX != CBox{m_position, m_size} || window->wlSurface()->small() || (window->backend().isX11() && *PXWLUSENN) ||
+        window->m_ruleApplicator->nearestNeighbor().valueOrDefault())
+        return std::nullopt;
+
+    return placementAt(surface, *BOX);
+}
+
 bool CMonitor::attemptDirectScanout() {
     static const auto PSAME     = CConfigValue<Config::BOOL>("debug:ds_handle_same_buffer");
     static const auto PSAMEFIFO = CConfigValue<Config::BOOL>("debug:ds_handle_same_buffer_fifo");
@@ -2095,7 +2119,7 @@ bool CMonitor::attemptDirectScanout() {
     const auto PCANDIDATE = m_solitaryClient.lock();
     const auto PSOLITARY  = PCANDIDATE->getSolitaryResource();
     const auto PSURFACE   = PSOLITARY ? PSOLITARY : PCANDIDATE->getVideoResource();
-    const auto PLACEMENT  = PSOLITARY ? Aquamarine::COutputState::SBufferPlacement{} : videoPlacement(PCANDIDATE, PSURFACE).value_or(Aquamarine::COutputState::SBufferPlacement{});
+    const auto PLACEMENT  = (PSOLITARY ? solitaryPlacement(PCANDIDATE, PSURFACE) : videoPlacement(PCANDIDATE, PSURFACE)).value_or(Aquamarine::COutputState::SBufferPlacement{});
     auto       PBUFFER    = PSURFACE->m_current.buffer.m_buffer;
 
     // #TODO this entire bit needs figuring out, vrr goes down the drain without it
@@ -2180,11 +2204,16 @@ bool CMonitor::attemptDirectScanout() {
         m_drmFormat = params.format;
     }
 
+    // a flip that moves or scales the plane, or takes the overlay off, is not torn: the kernel takes an async flip that
+    // changes the primary's framebuffer alone, and a test refused for that would be kept as this layout's own failure.
+    // The frame stays one of the tearing run: busy until its flip, so the client's commits meanwhile wait for it
+    const bool TORN = m_tearingState.activelyTearing && !LEFT_UNDERLAY && PLACEMENT == previousPlacement;
+
     m_output->state->setBuffer(PBUFFER);
     m_output->state->setBufferPlacement(PLACEMENT);
     LOG(Log::TRACE, "attemptDirectScanout: setting presentation mode");
-    m_output->state->setPresentationMode(m_tearingState.activelyTearing ? Aquamarine::eOutputPresentationMode::AQ_OUTPUT_PRESENTATION_IMMEDIATE :
-                                                                          Aquamarine::eOutputPresentationMode::AQ_OUTPUT_PRESENTATION_VSYNC);
+    m_output->state->setPresentationMode(TORN ? Aquamarine::eOutputPresentationMode::AQ_OUTPUT_PRESENTATION_IMMEDIATE :
+                                                Aquamarine::eOutputPresentationMode::AQ_OUTPUT_PRESENTATION_VSYNC);
 
     if (NEEDS_TEST && !m_output->test()) {
         LOG(Log::TRACE, "attemptDirectScanout: failed basic test");
@@ -2228,7 +2257,7 @@ bool CMonitor::attemptDirectScanout() {
         .damage            = std::move(damageTransaction),
         .scanoutCandidate  = PCANDIDATE,
         .rollbackSwapchain = false,
-        .tearing           = m_tearingState.activelyTearing,
+        .tearing           = TORN,
         .vrr               = m_vrrActive,
         .previousFormat    = previousFormat,
     };
