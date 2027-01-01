@@ -57,6 +57,8 @@ class CFunctionHook {
 
     SAssembly         fixInstructionProbeRIPCalls(const SInstructionProbe& probe);
 
+    bool              hookA64();
+
     friend class Plugins::CHookSystem;
 };
 
@@ -72,6 +74,7 @@ namespace Plugins {
         std::vector<UP<CFunctionHook>> m_hooks;
 
         uint64_t                       getAddressForTrampo();
+        uint64_t                       getAddressForTrampoNear(uint64_t source);
 
         struct SAllocatedPage {
             uint64_t addr = 0;

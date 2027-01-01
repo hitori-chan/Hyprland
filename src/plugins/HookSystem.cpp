@@ -1,4 +1,5 @@
 #include "HookSystem.hpp"
+#include "HookA64.hpp"
 #include "../debug/log/Logger.hpp"
 #include "../helpers/varlist/VarList.hpp"
 #include "../token/TokenManager.hpp"
@@ -9,6 +10,8 @@
 #undef register
 #include <sys/mman.h>
 #include <unistd.h>
+#include <algorithm>
+#include <cerrno>
 #include <cstring>
 #include <fstream>
 #include <sys/stat.h>
@@ -148,10 +151,81 @@ CFunctionHook::SAssembly CFunctionHook::fixInstructionProbeRIPCalls(const SInstr
     return {finalBytes};
 }
 
+// the first instruction becomes a branch to a trampoline in reach, which jumps to the hook; the displaced one runs in a
+// second one and branches back behind itself
+// a jump (not a call) from inside the function to its first instruction enters the hook again; it is not looked for
+bool CFunctionHook::hookA64() {
+#if defined(__aarch64__)
+    const auto SOURCE = rc<uint64_t>(m_source);
+    if (SOURCE & 3) {
+        LOG(Log::ERR, "[functionhook] failed, the source {:x} is no instruction's address", SOURCE);
+        return false;
+    }
+
+    // what no place can run is refused before a trampoline is taken for it: a slot is never given back
+    const uint32_t ORIGINAL = *rc<const uint32_t*>(m_source);
+    if (!A64::relocate(ORIGINAL, SOURCE, SOURCE)) {
+        LOG(Log::ERR, "[functionhook] failed, unsupported first instruction {:08x}", ORIGINAL);
+        return false;
+    }
+
+    const auto LAUNCH = Plugins::hookSystem()->getAddressForTrampoNear(SOURCE);
+
+    if (!LAUNCH) {
+        LOG(Log::ERR, "[functionhook] failed, no room for a trampoline within a branch of the source");
+        return false;
+    }
+
+    const auto LAND     = LAUNCH + 16;
+    const auto MOVED    = A64::relocate(ORIGINAL, SOURCE, LAND);
+    const auto TOLAUNCH = A64::branch(SOURCE, LAUNCH);
+    const auto BACK     = A64::branch(LAND + 4, SOURCE + 4);
+
+    if (!MOVED || !TOLAUNCH || !BACK) {
+        LOG(Log::ERR, "[functionhook] failed, out of range with the trampoline at {:x}: {}", LAUNCH,
+            !MOVED ? std::format("the first instruction {:08x} from there to its target", ORIGINAL) : "the branch to it or back");
+        return false;
+    }
+
+    const uint32_t LAUNCHCODE[] = {A64::LDR_X17_NEXT, A64::BR_X17};
+    const uint32_t LANDCODE[]   = {*MOVED, *BACK};
+    memcpy(rc<void*>(LAUNCH), LAUNCHCODE, sizeof(LAUNCHCODE));
+    memcpy(rc<void*>(LAUNCH + 8), &m_destination, sizeof(m_destination));
+    memcpy(rc<void*>(LAND), LANDCODE, sizeof(LANDCODE));
+    __builtin___clear_cache(rc<char*>(LAUNCH), rc<char*>(LAND + sizeof(LANDCODE)));
+
+    const auto PAGESIZE_VAR = sysconf(_SC_PAGE_SIZE);
+    const auto PAGE         = rc<void*>(SOURCE - SOURCE % PAGESIZE_VAR);
+    if (mprotect(PAGE, PAGESIZE_VAR, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+        LOG(Log::ERR, "[functionhook] failed, the source can't be written: {}", strerror(errno));
+        return false;
+    }
+
+    // the other threads are not stopped: one at the entry now fetches the old word or the new, as cores do, not by the Arm ARM's rule for patched code
+    __atomic_store_n(rc<uint32_t*>(m_source), *TOLAUNCH, __ATOMIC_RELEASE);
+    __builtin___clear_cache(rc<char*>(SOURCE), rc<char*>(SOURCE + 4));
+    mprotect(PAGE, PAGESIZE_VAR, PROT_READ | PROT_EXEC);
+
+    m_originalBytes.resize(sizeof(ORIGINAL));
+    memcpy(m_originalBytes.data(), &ORIGINAL, sizeof(ORIGINAL));
+    m_launchTrampolineAddr = rc<void*>(LAUNCH);
+    m_landTrampolineAddr   = rc<void*>(LAND);
+    m_original             = m_landTrampolineAddr;
+    m_hookLen              = sizeof(ORIGINAL);
+    m_active               = true;
+
+    Plugins::hookSystem()->m_activeHooks.emplace(SOURCE);
+
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool CFunctionHook::hook() {
 
     // check for unsupported platforms
-#if !defined(__x86_64__)
+#if !defined(__x86_64__) && !defined(__aarch64__)
     return false;
 #endif
 
@@ -160,6 +234,10 @@ bool CFunctionHook::hook() {
         LOG(Log::ERR, "[functionhook] failed, function is already hooked");
         return false;
     }
+
+#if defined(__aarch64__)
+    return hookA64();
+#endif
 
     // jmp rel32
     // offset for relative addr: 1
@@ -255,23 +333,56 @@ bool CFunctionHook::hook() {
 
 bool CFunctionHook::unhook() {
     // check for unsupported platforms
-#if !defined(__x86_64__)
+#if !defined(__x86_64__) && !defined(__aarch64__)
     return false;
 #endif
 
     if (!m_active)
         return false;
 
-    Plugins::hookSystem()->m_activeHooks.erase(rc<uint64_t>(m_source));
-
     // allow write to src: every page the patch spans, as hook()
     const auto     PAGESIZE_VAR = sysconf(_SC_PAGE_SIZE);
     const uint8_t* PROTSTART    = sc<uint8_t*>(m_source) - (rc<uint64_t>(m_source) % PAGESIZE_VAR);
     const size_t   PROTLEN      = std::ceil(sc<float>(m_hookLen + (rc<uint64_t>(m_source) - rc<uint64_t>(PROTSTART))) / sc<float>(PAGESIZE_VAR)) * PAGESIZE_VAR;
-    mprotect(const_cast<uint8_t*>(PROTSTART), PROTLEN, PROT_READ | PROT_WRITE | PROT_EXEC);
+
+    if (mprotect(const_cast<uint8_t*>(PROTSTART), PROTLEN, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+        // the source can't be written (a mapping split at vm.max_map_count, a sealed one) and the write would fault. The entry
+        // keeps its jump to the launch trampoline, and that one is sent on to the land trampoline: the function's own first
+        // instructions and the jump back behind them. So the hook is a detour to the function, whatever becomes of the
+        // plugin. The trampolines are ours, writable for good and never reused; one aligned store
+        LOG(Log::ERR, "[functionhook] unhook failed, the source can't be written: its hook now only passes to the function: {}", strerror(errno));
+#if defined(__aarch64__)
+        // the literal that br x17 goes by
+        __atomic_store_n(rc<uint64_t*>(sc<uint8_t*>(m_launchTrampolineAddr) + 8), rc<uint64_t>(m_landTrampolineAddr), __ATOMIC_RELEASE);
+#else
+        const int64_t REL = rc<int64_t>(m_landTrampolineAddr) - (rc<int64_t>(m_launchTrampolineAddr) + 5);
+        if (REL == sc<int32_t>(REL)) {
+            // jmp rel32 over the movabs's first bytes: it leaves rax, which a variadic function reads
+            uint64_t word = 0;
+            memcpy(&word, m_launchTrampolineAddr, sizeof(word));
+            word = (word & 0xFFFFFF0000000000) | sc<uint64_t>(sc<uint32_t>(REL)) << 8 | 0xE9;
+            __atomic_store_n(rc<uint64_t*>(m_launchTrampolineAddr), word, __ATOMIC_RELEASE);
+        } else // out of a jmp's reach: the movabs's address
+            memcpy(sc<uint8_t*>(m_launchTrampolineAddr) + 2, &m_landTrampolineAddr, sizeof(m_landTrampolineAddr));
+#endif
+
+        // still counted as hooked: its entry is the jump. The destructor must not come back
+        m_active = false;
+        return false;
+    }
+
+    Plugins::hookSystem()->m_activeHooks.erase(rc<uint64_t>(m_source));
 
     // write back original bytes
+#if defined(__aarch64__)
+    // one store, as the hook's: a thread entering meanwhile fetches the branch or the instruction, never bytes of both
+    uint32_t original = 0;
+    memcpy(&original, m_originalBytes.data(), sizeof(original));
+    __atomic_store_n(rc<uint32_t*>(m_source), original, __ATOMIC_RELEASE);
+#else
     memcpy(m_source, m_originalBytes.data(), m_hookLen);
+#endif
+    __builtin___clear_cache(sc<char*>(m_source), sc<char*>(m_source) + m_hookLen);
 
     // revert mprot
     mprotect(const_cast<uint8_t*>(PROTSTART), PROTLEN, PROT_READ | PROT_EXEC);
@@ -415,4 +526,59 @@ uint64_t CHookSystem::getAddressForTrampo() {
     LOG(Log::DEBUG, "getAddressForTrampo: Returning addr 0x{:x} for page at 0x{:x}", ADDRFORCONSUMER, page->addr);
 
     return ADDRFORCONSUMER;
+}
+
+// a slot of HOOK_TRAMPOLINE_MAX_SIZE that a single A64 branch reaches from SOURCE and back, 0 if there is none
+uint64_t CHookSystem::getAddressForTrampoNear(uint64_t source) {
+    const uint64_t PAGESIZE_VAR = sysconf(_SC_PAGE_SIZE);
+    const auto     DISTANCE     = [source](uint64_t addr) { return addr > source ? addr - source : source - addr; };
+    const auto     INREACH      = [&](uint64_t page) { return DISTANCE(page) < sc<uint64_t>(A64::BRANCH_RANGE) - 2 * PAGESIZE_VAR; };
+
+    for (auto& p : m_pages) {
+        if (!INREACH(p.addr) || p.used + HOOK_TRAMPOLINE_MAX_SIZE > p.len)
+            continue;
+
+        p.used += HOOK_TRAMPOLINE_MAX_SIZE;
+        return p.addr + p.used - HOOK_TRAMPOLINE_MAX_SIZE;
+    }
+
+    // the free page on each side of every mapping, but those the heap and the stack grow into
+    std::vector<uint64_t> candidates;
+    std::ifstream         maps("/proc/self/maps");
+    std::string           line;
+    uint64_t              lastEnd  = 0;
+    bool                  lastHeap = false;
+    while (std::getline(maps, line)) {
+        uint64_t start = 0, end = 0;
+        if (sscanf(line.c_str(), "%lx-%lx", &start, &end) != 2)
+            continue;
+
+        if (start - lastEnd >= 2 * PAGESIZE_VAR) {
+            if (lastEnd && !lastHeap && INREACH(lastEnd))
+                candidates.emplace_back(lastEnd);
+            if (INREACH(start - PAGESIZE_VAR) && !line.ends_with("[stack]"))
+                candidates.emplace_back(start - PAGESIZE_VAR);
+        }
+
+        lastEnd  = end;
+        lastHeap = line.ends_with("[heap]");
+    }
+
+    std::ranges::sort(candidates, {}, DISTANCE);
+
+    for (const auto& ADDR : candidates) {
+        const auto PAGE = mmap(rc<void*>(ADDR), PAGESIZE_VAR, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+        if (PAGE == MAP_FAILED)
+            continue;
+        if (rc<uint64_t>(PAGE) != ADDR) {
+            munmap(PAGE, PAGESIZE_VAR);
+            continue;
+        }
+
+        LOG(Log::DEBUG, "getAddressForTrampoNear: a page at 0x{:x} for 0x{:x}", ADDR, source);
+        m_pages.emplace_back(SAllocatedPage{.addr = ADDR, .len = PAGESIZE_VAR, .used = HOOK_TRAMPOLINE_MAX_SIZE});
+        return ADDR;
+    }
+
+    return 0;
 }
