@@ -589,13 +589,20 @@ void CCompositor::cleanEnvironment() {
                 LOG(Log::WARN, "Timed out waiting for graphical-session.target to stop");
         }
 #endif
-        const auto CMD =
+        // the executor gives every child this compositor's WAYLAND_DISPLAY again: the upload below then put the name just
+        // unset back, and a dead display stayed in the user manager for its services and every systemd-run after
+        std::string CMD = "unset WAYLAND_DISPLAY; ";
 #ifdef USES_SYSTEMD
-            "systemctl --user unset-environment DISPLAY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP "
-            "XDG_SESSION_TYPE QT_QPA_PLATFORMTHEME PATH XDG_DATA_DIRS && hash "
-            "dbus-update-activation-environment 2>/dev/null && "
+        // the names there are another session's when it imported them since: they stay while that one lives, by its lock
+        // file's pid. A dead one's go with ours, and so do a nested one's that a config uploaded and nobody took back
+        CMD += std::format("S=$(systemctl --user show-environment 2>/dev/null | sed -n 's/^HYPRLAND_INSTANCE_SIGNATURE=//p'); "
+                           "[ \"$S\" = '{}' ] || ! {{ read -r P < \"$XDG_RUNTIME_DIR/hypr/$S/hyprland.lock\"; }} 2>/dev/null || ! kill -0 \"$P\" 2>/dev/null || exit 0; ",
+                           m_instanceSignature);
+        CMD += "systemctl --user unset-environment DISPLAY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP "
+               "XDG_SESSION_TYPE QT_QPA_PLATFORMTHEME PATH XDG_DATA_DIRS && hash "
+               "dbus-update-activation-environment 2>/dev/null && ";
 #endif
-            "dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE QT_QPA_PLATFORMTHEME PATH XDG_DATA_DIRS";
+        CMD += "dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE QT_QPA_PLATFORMTHEME PATH XDG_DATA_DIRS";
         Config::Supplementary::executor()->spawn(CMD);
     }
 }
