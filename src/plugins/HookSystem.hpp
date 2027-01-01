@@ -14,6 +14,8 @@ namespace Plugins {
     class CHookSystem;
 }
 
+class CHookSystemTest;
+
 class CFunctionHook {
   public:
     CFunctionHook(HANDLE owner, void* source, void* destination);
@@ -81,6 +83,7 @@ namespace Plugins {
         std::unordered_set<uint64_t> m_activeHooks;
 
         friend class ::CFunctionHook;
+        friend class ::CHookSystemTest;
     };
 
     UP<CHookSystem>& hookSystem();

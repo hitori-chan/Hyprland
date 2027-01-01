@@ -264,14 +264,17 @@ bool CFunctionHook::unhook() {
 
     Plugins::hookSystem()->m_activeHooks.erase(rc<uint64_t>(m_source));
 
-    // allow write to src
-    mprotect(sc<uint8_t*>(m_source) - rc<uint64_t>(m_source) % sysconf(_SC_PAGE_SIZE), sysconf(_SC_PAGE_SIZE), PROT_READ | PROT_WRITE | PROT_EXEC);
+    // allow write to src: every page the patch spans, as hook()
+    const auto     PAGESIZE_VAR = sysconf(_SC_PAGE_SIZE);
+    const uint8_t* PROTSTART    = sc<uint8_t*>(m_source) - (rc<uint64_t>(m_source) % PAGESIZE_VAR);
+    const size_t   PROTLEN      = std::ceil(sc<float>(m_hookLen + (rc<uint64_t>(m_source) - rc<uint64_t>(PROTSTART))) / sc<float>(PAGESIZE_VAR)) * PAGESIZE_VAR;
+    mprotect(const_cast<uint8_t*>(PROTSTART), PROTLEN, PROT_READ | PROT_WRITE | PROT_EXEC);
 
     // write back original bytes
     memcpy(m_source, m_originalBytes.data(), m_hookLen);
 
     // revert mprot
-    mprotect(sc<uint8_t*>(m_source) - rc<uint64_t>(m_source) % sysconf(_SC_PAGE_SIZE), sysconf(_SC_PAGE_SIZE), PROT_READ | PROT_EXEC);
+    mprotect(const_cast<uint8_t*>(PROTSTART), PROTLEN, PROT_READ | PROT_EXEC);
 
     // reset vars
     m_active               = false;
