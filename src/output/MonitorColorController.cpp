@@ -141,8 +141,10 @@ void CMonitorColorController::apply() {
         Fullscreen::controller()->getPresentedFullscreenWindow(FULLSCREEN_WORKSPACE) :
         nullptr;
 
-    // an offer lasts as long as its window is fullscreen, another workspace shown meanwhile included
-    if (!offersHDR || (FULLSCREEN_WINDOW && m_offerWindow != FULLSCREEN_WINDOW) || !Fullscreen::controller()->isFullscreen(m_offerWindow.lock(), Fullscreen::FSMODE_FULLSCREEN)) {
+    // an offer lasts as long as its window is fullscreen here, another workspace shown meanwhile included
+    const auto OFFERED = m_offerWindow.lock();
+    if (!offersHDR || (FULLSCREEN_WINDOW && OFFERED != FULLSCREEN_WINDOW) || (OFFERED && OFFERED->m_monitor != m_monitor->m_self) ||
+        !Fullscreen::controller()->isFullscreen(OFFERED, Fullscreen::FSMODE_FULLSCREEN)) {
         m_offer.reset();
         m_offerWindow = FULLSCREEN_WINDOW;
     }
@@ -164,6 +166,14 @@ void CMonitorColorController::apply() {
                 bool surfaceIsHDR = SURF->m_colorManagement->isHDR();
                 // offered HDR, a client draws SDR content in it too: that stays on the SDR output
                 if (surfaceIsHDR && offersHDR) {
+                    if (m_offerTaker.surface != SURF) {
+                        m_offerTaker.surface = SURF;
+                        m_offerTaker.commit  = SURF->m_events.commit.listen([this] {
+                            const auto TAKER = m_offerTaker.surface.lock();
+                            if (TAKER && TAKER->m_current.updated.bits.buffer)
+                                m_offer.commit(TAKER->m_colorManagement.valid() && TAKER->m_colorManagement->isHDR(), Time::steadyNow());
+                        });
+                    }
                     m_offer.picture(SURF->m_colorManagement->imageDescription().peakAboveWhite() > 0, Time::steadyNow());
                     surfaceIsHDR = m_offer.taken();
                 }

@@ -72,6 +72,76 @@ TEST(HDROffer, ANewFullscreenStartsOver) {
     EXPECT_TRUE(offer.ended());
 }
 
+// SDR pictures from FROM to TO, a video's
+static void play(CHDROffer& offer, Time::steady_tp from, Time::steady_tp to) {
+    for (; from < to; from += 42ms)
+        offer.commit(false, from);
+}
+
+TEST(HDROffer, AGapInThePicturesOffersItAgain) {
+    CHDROffer offer;
+    offer.picture(false, START);
+    const auto ENDED = START + CHDROffer::TRIAL;
+    offer.picture(false, ENDED);
+    // the client's last picture in HDR, the switch of its buffers, then SDR
+    offer.commit(true, ENDED + 10ms);
+    play(offer, ENDED + 1s, ENDED + 60s);
+    EXPECT_TRUE(offer.ended());
+
+    // the ad ends, the video starts: the trial runs from the first picture in HDR, as the first one did
+    const auto NEXT = ENDED + 60s + CHDROffer::GAP;
+    offer.commit(false, NEXT);
+    EXPECT_FALSE(offer.ended());
+    offer.picture(false, NEXT + 1s);
+    offer.picture(false, NEXT + 1s + CHDROffer::TRIAL - 1ms);
+    EXPECT_FALSE(offer.ended());
+    offer.picture(false, NEXT + 1s + CHDROffer::TRIAL);
+    EXPECT_TRUE(offer.ended());
+}
+
+TEST(HDROffer, AGapSoonAfterATrialWaits) {
+    CHDROffer offer;
+    offer.picture(false, START);
+    const auto ENDED = START + CHDROffer::TRIAL;
+    offer.picture(false, ENDED);
+
+    // a bumper of 5 s, then the video
+    play(offer, ENDED, ENDED + 3s);
+    play(offer, ENDED + 4s, ENDED + CHDROffer::REST);
+    EXPECT_TRUE(offer.ended());
+    offer.commit(false, ENDED + CHDROffer::REST);
+    EXPECT_FALSE(offer.ended());
+    offer.picture(true, ENDED + CHDROffer::REST + 1s);
+    EXPECT_TRUE(offer.taken());
+
+    // HDR pictures that stop and go on stay in HDR
+    offer.commit(false, START + 1h);
+    offer.picture(false, START + 1h);
+    EXPECT_TRUE(offer.taken());
+}
+
+// a page that draws now and then: each picture follows a gap, and none goes on
+TEST(HDROffer, SparsePicturesStayInSDR) {
+    CHDROffer offer;
+    offer.picture(false, START);
+    const auto ENDED = START + CHDROffer::TRIAL;
+    offer.picture(false, ENDED);
+    auto at = ENDED;
+    for (; at < ENDED + 120s; at += CHDROffer::GAP + 100ms) {
+        offer.commit(false, at);
+        // a short animation each time
+        play(offer, at, at + CHDROffer::STEADY / 2);
+        at += CHDROffer::STEADY / 2;
+        ASSERT_TRUE(offer.ended());
+    }
+
+    // then a video
+    play(offer, at, at + CHDROffer::STEADY - 1ms);
+    EXPECT_TRUE(offer.ended());
+    offer.commit(false, at + CHDROffer::STEADY);
+    EXPECT_FALSE(offer.ended());
+}
+
 TEST(HDROffer, ThePeakAContentDeclares) {
     // Chromium 159: an SDR page and a video of 1000 nits; 158: either
     EXPECT_FLOAT_EQ(pq(203, 203, 203).peakAboveWhite(), 0);

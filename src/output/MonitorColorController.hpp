@@ -1,9 +1,12 @@
 #pragma once
 
 #include "../desktop/DesktopTypes.hpp"
+#include "../helpers/signal/Signal.hpp"
 #include "HDROffer.hpp"
 
 #include <cstdint>
+
+class CWLSurfaceResource;
 
 namespace Monitor {
     class CMonitor;
@@ -24,7 +27,7 @@ namespace Monitor {
 
         bool noShaderCTM() const;
 
-        // the window showed SDR alone in the HDR it was offered: offered no more until it leaves fullscreen
+        // the window showed SDR alone in the HDR it was offered: offered no more until CHDROffer opens again
         bool offerEnded(const PHLWINDOW& window) const;
 
       private:
@@ -39,6 +42,10 @@ namespace Monitor {
         PHLWINDOWREF m_autoHDRWindow;
         CHDROffer    m_offer;
         PHLWINDOWREF m_offerWindow;
+        struct {
+            WP<CWLSurfaceResource> surface;
+            CHyprSignalListener    commit;
+        } m_offerTaker;                                // its pictures heard
         bool         m_saysHDR                = false; // as last told to clients
         bool         m_needsHDRupdate         = false;
         bool         m_hdrMetadataFromSurface = false;
